@@ -87,27 +87,54 @@ def get_data():
                     where_clauses.append(f"{col} <= %s")
                     params.append(f['to'])
 
+        raw_page = request.args.get('page', 1)
+        raw_size = request.args.get('size', 20)
+        show_all = str(raw_size).lower() == 'true'
+        try:
+            page = max(1, int(raw_page))
+        except (ValueError, TypeError):
+            page = 1
+        if show_all:
+            size = None
+        else:
+            try:
+                size = max(1, int(raw_size))
+            except (ValueError, TypeError):
+                size = 20
+
         where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
 
-        cur.execute(f'''SELECT h.id as mbct01_id, m.id, m.operation_type, m.doc_num, m.doc_series, 
-                       m.doc_date, m.mbc_name, mm.mbc_owner_name, m.load_port, 
-                       m.cargo_type, m.cargo_name, m.bl_quantity, m.quantity_uom, m.doc_status, 
-                       h.created_by,
-                       COALESCE(h.anchorage_completed, FALSE) AS anchorage_completed,
-                       COALESCE(h.port_activity_completed, FALSE) AS port_activity_completed,
-                       COALESCE(h.tug_activity_completed, FALSE) AS tug_activity_completed,
-                       {completed_sql} AS is_completed
-                       FROM mbct01_header h
-                       JOIN mbc_header m ON h.mbc_id = m.id 
+        base_from = '''FROM mbc_header m
+                       LEFT JOIN mbct01_header h ON h.mbc_id = m.id
                        LEFT JOIN LATERAL (
                            SELECT mbc_owner_name
                            FROM mbc_master
                            WHERE TRIM(UPPER(mbc_name)) = TRIM(UPPER(m.mbc_name))
                            ORDER BY id
                            LIMIT 1
-                       ) mm ON TRUE
+                       ) mm ON TRUE'''
+
+        cur.execute(f"SELECT COUNT(*) AS cnt {base_from} {where_sql}", params)
+        total = int(cur.fetchone()['cnt'])
+
+        limit_sql = ""
+        query_params = list(params)
+        if size is not None:
+            limit_sql = "LIMIT %s OFFSET %s"
+            query_params.extend([size, (page - 1) * size])
+
+        cur.execute(f'''SELECT h.id as mbct01_id, m.id, m.operation_type, m.doc_num, m.doc_series, 
+                       m.doc_date, m.mbc_name, mm.mbc_owner_name, m.load_port, 
+                       m.cargo_type, m.cargo_name, m.bl_quantity, m.quantity_uom, m.doc_status, 
+                       COALESCE(h.created_by::text, m.created_by) AS created_by,
+                       COALESCE(h.anchorage_completed, FALSE) AS anchorage_completed,
+                       COALESCE(h.port_activity_completed, FALSE) AS port_activity_completed,
+                       COALESCE(h.tug_activity_completed, FALSE) AS tug_activity_completed,
+                       {completed_sql} AS is_completed
+                       {base_from}
                        {where_sql}
-                       ORDER BY h.id DESC''', params)
+                       ORDER BY m.id DESC
+                       {limit_sql}''', query_params)
         res = cur.fetchall()
         for r in res:
             cb = r.get('created_by')
@@ -121,7 +148,13 @@ def get_data():
                 except Exception:
                     pass
         pending_count = get_pending_count(cur)
-        return jsonify({"data": res, "total": len(res), "pending_count": pending_count})
+        last_page = 1 if size is None else max(1, (total + size - 1) // size)
+        return jsonify({
+            "data": res,
+            "last_page": last_page,
+            "total": total,
+            "pending_count": pending_count,
+        })
     except Exception as e:
         return jsonify({"error": str(e)}), 500
     finally:
