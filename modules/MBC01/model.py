@@ -1,3 +1,4 @@
+import json
 from database import get_db, get_cursor
 from datetime import datetime
 
@@ -85,7 +86,7 @@ def get_data(page=1, size=20, filters=None):
         conn.close()
 
 
-def save_header(data):
+def save_header(data, creator_info=None):
     conn = get_db()
     cur = get_cursor(conn)
     row_id = data.get('id')
@@ -107,6 +108,19 @@ def save_header(data):
         cur.execute(f"INSERT INTO mbc_header ({', '.join(cols)}) VALUES ({', '.join(['%s']*len(cols))}) RETURNING id",
                    [data[c] for c in cols])
         row_id = cur.fetchone()['id']
+
+        cur.execute("SELECT to_regclass('public.mbct01_header') AS tbl")
+        has_mbct = cur.fetchone()
+        if has_mbct and has_mbct.get('tbl'):
+            if creator_info is None:
+                cb = data.get('created_by')
+                creator_info = {'username': cb} if cb else {}
+            cur.execute(
+                """INSERT INTO mbct01_header (mbc_id, created_by)
+                   VALUES (%s, %s::jsonb)
+                   ON CONFLICT (mbc_id) DO NOTHING""",
+                (row_id, json.dumps(creator_info))
+            )
 
     conn.commit()
     conn.close()

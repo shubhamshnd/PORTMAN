@@ -157,3 +157,72 @@ def delete_tug_activity(port_activity_id):
     cur = get_cursor(conn)
     cur.execute('DELETE FROM mbct01_tug_activity WHERE port_activity_id=%s', (port_activity_id,))
     conn.commit()
+
+
+SECTION_COMPLETION_COLS = {
+    'anchorage': 'anchorage_completed',
+    'port_activity': 'port_activity_completed',
+    'tug_activity': 'tug_activity_completed',
+}
+
+COMPLETED_EXPR = (
+    "(COALESCE(anchorage_completed, FALSE) "
+    "AND COALESCE(port_activity_completed, FALSE) "
+    "AND COALESCE(tug_activity_completed, FALSE))"
+)
+
+
+def get_pending_count(cur=None):
+    """Return total number of MBCT01 entries whose timing entry is still pending."""
+    own_conn = None
+    if cur is None:
+        own_conn = get_db()
+        cur = get_cursor(own_conn)
+    try:
+        cur.execute(f"SELECT COUNT(*) AS cnt FROM mbct01_header WHERE NOT {COMPLETED_EXPR}")
+        row = cur.fetchone()
+        return int(row['cnt']) if row else 0
+    finally:
+        if own_conn is not None:
+            own_conn.close()
+
+
+def set_section_completion(mbc_id, section, completed):
+    """Mark one MBCT01 sub-table (anchorage, port_activity, tug_activity) complete or pending."""
+    col = SECTION_COMPLETION_COLS.get(section)
+    if not col:
+        raise ValueError(f"Invalid section: {section}")
+
+    conn = get_db()
+    cur = get_cursor(conn)
+    try:
+        cur.execute(
+            f"""UPDATE mbct01_header
+                SET {col} = %s
+                WHERE mbc_id = %s
+                RETURNING COALESCE(anchorage_completed, FALSE) AS anchorage_completed,
+                          COALESCE(port_activity_completed, FALSE) AS port_activity_completed,
+                          COALESCE(tug_activity_completed, FALSE) AS tug_activity_completed""",
+            (bool(completed), mbc_id)
+        )
+        row = cur.fetchone()
+        if not row:
+            conn.rollback()
+            return None
+        conn.commit()
+        pending_count = get_pending_count(cur)
+        is_completed = bool(
+            row['anchorage_completed']
+            and row['port_activity_completed']
+            and row['tug_activity_completed']
+        )
+        return {
+            'mbc_id': mbc_id,
+            'anchorage_completed': bool(row['anchorage_completed']),
+            'port_activity_completed': bool(row['port_activity_completed']),
+            'tug_activity_completed': bool(row['tug_activity_completed']),
+            'is_completed': is_completed,
+            'pending_count': pending_count,
+        }
+    finally:
+        conn.close()
