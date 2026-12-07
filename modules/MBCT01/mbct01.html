@@ -224,6 +224,163 @@
         gap: 8px;
         align-items: center;
     }
+    .pending-mbc-badge {
+        margin-left: auto;
+        padding: 4px 12px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 700;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        white-space: nowrap;
+    }
+    .pending-mbc-badge.has-pending {
+        background: #fef08a;
+        color: #854d0e;
+        border: 1px solid #eab308;
+    }
+    .pending-mbc-badge.is-zero {
+        background: #dcfce7;
+        color: #166534;
+        border: 1px solid #22c55e;
+    }
+    .dark-theme .pending-mbc-badge.has-pending {
+        background: #713f12;
+        color: #fef08a;
+        border-color: #ca8a04;
+    }
+    .dark-theme .pending-mbc-badge.is-zero {
+        background: #14532d;
+        color: #bbf7d0;
+        border-color: #16a34a;
+    }
+    .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.mbct-row-pending {
+        background-color: #fef08a !important;
+        color: #1a202c;
+    }
+    .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.mbct-row-pending:hover {
+        background-color: #fde047 !important;
+    }
+    .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.mbct-row-completed {
+        background-color: #bbf7d0 !important;
+        color: #1a202c;
+    }
+    .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.mbct-row-completed:hover {
+        background-color: #86efac !important;
+    }
+    .dark-theme .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.mbct-row-pending {
+        background-color: #713f12 !important;
+        color: #fef9c3 !important;
+    }
+    .dark-theme .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.mbct-row-pending:hover {
+        background-color: #854d0e !important;
+    }
+    .dark-theme .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.mbct-row-completed {
+        background-color: #14532d !important;
+        color: #dcfce7 !important;
+    }
+    .dark-theme .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.mbct-row-completed:hover {
+        background-color: #166534 !important;
+    }
+    .mbct-status-pill {
+        padding: 2px 9px;
+        border-radius: 12px;
+        font-size: 11px;
+        font-weight: 700;
+        display: inline-block;
+    }
+    .mbct-status-pill.pending {
+        background: #fde047;
+        color: #713f12;
+        border: 1px solid #ca8a04;
+    }
+    .mbct-status-pill.completed {
+        background: #22c55e;
+        color: #ffffff;
+        border: 1px solid #16a34a;
+    }
+    .sub-section.section-pending {
+        border: 2px solid #eab308;
+    }
+    .sub-section.section-pending .sub-section-header {
+        background: #fef08a;
+        color: #713f12;
+        border-bottom: 1px solid #eab308;
+    }
+    .sub-section.section-pending .sub-section-content,
+    .sub-section.section-pending .tabulator-row {
+        background-color: #fefce8 !important;
+    }
+    .sub-section.section-completed {
+        border: 2px solid #22c55e;
+    }
+    .sub-section.section-completed .sub-section-header {
+        background: #bbf7d0;
+        color: #14532d;
+        border-bottom: 1px solid #22c55e;
+    }
+    .sub-section.section-completed .sub-section-content,
+    .sub-section.section-completed .tabulator-row {
+        background-color: #f0fdf4 !important;
+    }
+    .dark-theme .sub-section.section-pending {
+        border-color: #ca8a04;
+    }
+    .dark-theme .sub-section.section-pending .sub-section-header {
+        background: #713f12;
+        color: #fef08a;
+        border-bottom-color: #ca8a04;
+    }
+    .dark-theme .sub-section.section-pending .sub-section-content,
+    .dark-theme .sub-section.section-pending .tabulator-row {
+        background-color: #422006 !important;
+        color: #fef9c3;
+    }
+    .dark-theme .sub-section.section-completed {
+        border-color: #16a34a;
+    }
+    .dark-theme .sub-section.section-completed .sub-section-header {
+        background: #14532d;
+        color: #bbf7d0;
+        border-bottom-color: #16a34a;
+    }
+    .dark-theme .sub-section.section-completed .sub-section-content,
+    .dark-theme .sub-section.section-completed .tabulator-row {
+        background-color: #052e16 !important;
+        color: #dcfce7;
+    }
+    .sub-section-title {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+    }
+    .btn-sub-complete {
+        background: #16a34a;
+        color: white;
+        border: none;
+        padding: 5px 12px;
+        border-radius: 4px;
+        font-size: 12px;
+        cursor: pointer;
+        font-weight: 600;
+    }
+    .btn-sub-complete:hover {
+        background: #15803d;
+    }
+    .btn-sub-complete.is-completed {
+        background: #ffffff;
+        color: #15803d;
+        border: 1px solid #16a34a;
+    }
+    .btn-sub-complete.is-completed:hover {
+        background: #dcfce7;
+    }
+    .dark-theme .btn-sub-complete.is-completed {
+        background: #052e16;
+        color: #bbf7d0;
+        border-color: #22c55e;
+    }
     
     .tug-activity-custom-header {
         background: #1b4d79 !important;
@@ -446,6 +603,9 @@
     <h2>MBC Timings</h2>
     <span class="module-code">MBCT01</span>
     <span id="saveStatus" class="save-status"></span>
+    <div id="pendingMbcBadge" class="pending-mbc-badge is-zero" title="Number of MBCs with pending timing entry">
+        Pending MBCs: <span id="pendingMbcCount">0</span>
+    </div>
 </div>
 
 <div class="toolbar">
@@ -484,6 +644,7 @@
         <div class="detail-modal-header">
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                 <h3 id="modalTitle" style="margin:0;">Details</h3>
+                <span id="modalCompletionBadge" class="mbct-status-pill" style="display:none;"></span>
                 <span id="modalDirtyBadge" style="display:none;background:#fed7d7;color:#c53030;padding:2px 8px;border-radius:12px;font-size:11px;font-weight:600;">⚠ Unsaved changes</span>
                 <span id="modalLockBanner" style="display:none;"></span>
             </div>
@@ -632,7 +793,19 @@ async function loadAvailableDocs() {
         headerDirty = false;
     }
 
+    function updatePendingCount(count) {
+        const n = parseInt(count, 10) || 0;
+        const countEl = document.getElementById('pendingMbcCount');
+        const badgeEl = document.getElementById('pendingMbcBadge');
+        if (countEl) countEl.textContent = n;
+        if (badgeEl) {
+            badgeEl.classList.toggle('has-pending', n > 0);
+            badgeEl.classList.toggle('is-zero', n === 0);
+        }
+    }
+
     function markDirty(section) {
+        if (!section || typeof section !== 'string') return;
         dirtySubSections[section] = true;
         const header = document.querySelector(`[data-section="${section}"]`) || document.getElementById(`${section}-header-${currentMbcId}`);
         if (header) header.classList.add('dirty-section');
@@ -699,32 +872,41 @@ async function loadAvailableDocs() {
         }
     }
 
+    async function safeJson(res, fallback) {
+        try {
+            if (!res || !res.ok) return fallback;
+            return await res.json();
+        } catch (e) {
+            return fallback;
+        }
+    }
+
     async function loadMasterData() {
         await loadAvailableDocs();
         const [dsRes, mbcRes, otRes, ctRes, cnRes, uomRes, berthRes, pplRes, custRes, equipRes, tugRes, configRes, portRes, actRes] = await Promise.all([
-            fetch('/api/module/MBCDS01/all'),
-            fetch('/api/module/MBCM01/all'),
-            fetch('/api/module/LUEU01/operation-types'),
-            fetch('/api/module/VCG01/types'),
-            fetch('/api/module/VCG01/all'),
-            fetch('/api/module/VQM01/all'),
-            fetch('/api/module/PBM01/all'),
-            fetch('/api/module/PPL01/all'),
-            fetch('/api/module/VCUM01/all'),
-            fetch('/api/module/VEM01/all'),
-            fetch('/api/module/TGM01/all'),
-            fetch('/admin/api/config/MBCT01'),
-            fetch('/api/module/VPM01/all'),
-            fetch('/api/module/TGA01/all'),
+            fetch('/api/module/MBCDS01/all').catch(() => null),
+            fetch('/api/module/MBCM01/all').catch(() => null),
+            fetch('/api/module/LUEU01/operation-types').catch(() => null),
+            fetch('/api/module/VCG01/types').catch(() => null),
+            fetch('/api/module/VCG01/all').catch(() => null),
+            fetch('/api/module/VQM01/all').catch(() => null),
+            fetch('/api/module/PBM01/all').catch(() => null),
+            fetch('/api/module/PPL01/all').catch(() => null),
+            fetch('/api/module/VCUM01/all').catch(() => null),
+            fetch('/api/module/VEM01/all').catch(() => null),
+            fetch('/api/module/TGM01/all').catch(() => null),
+            fetch('/admin/api/config/MBCT01').catch(() => null),
+            fetch('/api/module/VPM01/all').catch(() => null),
+            fetch('/api/module/TGA01/all').catch(() => null),
         ]);
-        const dsData = await dsRes.json();
+        const dsData = await safeJson(dsRes, []);
         docSeriesList = dsData.map(d => d.name);
         const defaultDs = dsData.find(d => d.is_default);
         defaultDocSeries = defaultDs ? defaultDs.name : '';
-        mbcList = await mbcRes.json();
-        operationTypes = await otRes.json();
-        cargoTypes = await ctRes.json();
-        const cnData = await cnRes.json();
+        mbcList = await safeJson(mbcRes, []);
+        operationTypes = await safeJson(otRes, ['Import', 'Export']);
+        cargoTypes = await safeJson(ctRes, []);
+        const cnData = await safeJson(cnRes, []);
         cargoByType = {};
         cnData.forEach(c => {
             if (c.cargo_type) {
@@ -734,18 +916,18 @@ async function loadAvailableDocs() {
             }
         });
         cargoNames = [...new Set(cnData.map(c => c.cargo_name).filter(Boolean))].sort();
-        uomList = await uomRes.json();
-        const uomDefaultRes = await fetch('/api/module/VQM01/default');
-        const uomDefaultData = await uomDefaultRes.json();
+        uomList = await safeJson(uomRes, []);
+        const uomDefaultRes = await fetch('/api/module/VQM01/default').catch(() => null);
+        const uomDefaultData = await safeJson(uomDefaultRes, {});
         defaultUom = uomDefaultData.default || '';
-        berthList = await berthRes.json();
-        payloaderList = await pplRes.json();
-        customerList = await custRes.json();
-        equipmentList = await equipRes.json();
-        tugList = await tugRes.json();
-        activityList = await actRes.json();
-        moduleConfig = await configRes.json();
-        portList = await portRes.json();
+        berthList = await safeJson(berthRes, []);
+        payloaderList = await safeJson(pplRes, []);
+        customerList = await safeJson(custRes, []);
+        equipmentList = await safeJson(equipRes, []);
+        tugList = await safeJson(tugRes, []);
+        activityList = await safeJson(actRes, []);
+        moduleConfig = await safeJson(configRes, {});
+        portList = await safeJson(portRes, []);
         initFilterConfig();
         initTable();
     }
@@ -845,13 +1027,15 @@ async function loadAvailableDocs() {
                             doc_num: doc.doc_num,
                             doc_date: doc.doc_date,
                             mbc_name: doc.mbc_name,
+                            mbc_owner_name: doc.mbc_owner_name || '',
                             operation_type: doc.operation_type,
                             load_port: doc.load_port,
                             cargo_name: doc.cargo_name,
                             bl_quantity: doc.bl_quantity,
                             doc_status: doc.doc_status
                         });
-                        markDirty(row);
+                        headerDirty = true;
+                        showUnsavedBanner();
                     }
                 }
             },
@@ -860,6 +1044,7 @@ async function loadAvailableDocs() {
             {title: "Doc Date", field: "doc_date", width: 110, editor: false, formatter: dateCellFormatter},
             {title: "MBC Name", field: "mbc_name", editor: false, width: 120,
                 editorParams: {values: mbcOptions, autocomplete: true, allowEmpty: true}},
+            {title: "MBC Owner", field: "mbc_owner_name", editor: false, width: 130},
             {title: "Load Port", field: "load_port", editor: false, width: 120,
                 editorParams: {values: portOptions, autocomplete: true, allowEmpty: true}},
             {title: "Cargo Type", field: "cargo_type", editor: false, width: 100,
@@ -904,6 +1089,26 @@ async function loadAvailableDocs() {
                         return val.username || val.user_id || val.id || '';
                     }
                     return val;
+                }
+            },
+            {
+                title: "Status",
+                field: "is_completed",
+                width: 125,
+                hozAlign: "center",
+                headerSort: false,
+                formatter: function(cell) {
+                    const data = cell.getRow().getData();
+                    if (!data.id) return '';
+                    const aDone = !!data.anchorage_completed;
+                    const pDone = !!data.port_activity_completed;
+                    const tDone = !!data.tug_activity_completed;
+                    const doneCount = (aDone ? 1 : 0) + (pDone ? 1 : 0) + (tDone ? 1 : 0);
+                    const tip = `Anchorage: ${aDone ? 'Completed' : 'Pending'} | Port Activity: ${pDone ? 'Completed' : 'Pending'} | Tug Activity: ${tDone ? 'Completed' : 'Pending'}`;
+                    if (data.is_completed) {
+                        return `<span class="mbct-status-pill completed" title="${tip}">✓ Completed</span>`;
+                    }
+                    return `<span class="mbct-status-pill pending" title="${tip}">Pending (${doneCount}/3)</span>`;
                 }
             },
             {
@@ -958,30 +1163,33 @@ async function loadAvailableDocs() {
             ajaxResponse: function(url, params, response) {
                 document.getElementById('rowCount').textContent = response.data.length;
                 document.getElementById('totalCount').textContent = response.total;
+                const pendingCount = (response.pending_count !== undefined)
+                    ? response.pending_count
+                    : response.data.filter(r => !r.is_completed).length;
+                updatePendingCount(pendingCount);
                 return response;
             },
             selectable: true,
             rowFormatter: function(row) {
                 const data = row.getData();
-                const status = data.doc_status;
                 const el = row.getElement();
-                if (isDraftRow(status) && data.id) {
-                    el.style.backgroundColor = '#fffff0';
-                    el.style.outline = '';
-                    el.title = '';
-                } else if (editMode && data.id && row.isSelected()) {
+                el.classList.remove('mbct-row-pending', 'mbct-row-completed');
+                el.style.backgroundColor = '';
+                el.style.outline = '';
+                el.title = '';
+
+                if (editMode && data.id && row.isSelected()) {
                     el.style.backgroundColor = '#ebf8ff';
                     el.style.outline = '2px solid #3182ce';
-                    el.title = '';
-                } else {
-                    if (status === 'Approved') el.style.backgroundColor = '#f0fff4';
-                    else el.style.backgroundColor = '#fffff0';
+                } else if (data.id) {
+                    if (data.is_completed) {
+                        el.classList.add('mbct-row-completed');
+                    } else {
+                        el.classList.add('mbct-row-pending');
+                    }
                     if (data._autosave_error) {
                         el.style.outline = '2px solid #e53e3e';
                         el.title = `Autosave failed: ${data._autosave_error}`;
-                    } else {
-                        el.style.outline = '';
-                        el.title = '';
                     }
                 }
             }
@@ -1049,33 +1257,46 @@ async function loadAvailableDocs() {
         const subContainer = document.createElement('div');
         subContainer.className = 'sub-table-container';
 
+        const aDone = !!data.anchorage_completed;
+        const pDone = !!data.port_activity_completed;
+        const tDone = !!data.tug_activity_completed;
+
         subContainer.innerHTML = `
-            <div class="sub-section">
+            <div id="sub-section-anchorage-${mbcId}" class="sub-section ${aDone ? 'section-completed' : 'section-pending'}">
                 <div class="sub-section-header" data-section="anchorage">
-                    <span>Anchorage Recording</span>
+                    <span class="sub-section-title">Anchorage Recording
+                        <span id="anchorage-badge-${mbcId}" class="mbct-status-pill ${aDone ? 'completed' : 'pending'}">${aDone ? '✓ Completed' : 'Pending'}</span>
+                    </span>
                     <div class="sub-section-actions">
                         ${canAct ? `<button class="btn-sub-add" onclick="addSubRow('anchorage', ${mbcId})">+ Add</button>` : ''}
                         ${canAct ? `<button class="btn-sub-save" onclick="saveSubTable('anchorage', ${mbcId})">Save</button>` : ''}
+                        ${canAct ? `<button id="anchorage-complete-btn-${mbcId}" class="btn-sub-complete ${aDone ? 'is-completed' : ''}" onclick="toggleSectionComplete('anchorage', ${mbcId})">${aDone ? '✓ Completed' : '✓ Complete'}</button>` : ''}
                     </div>
                 </div>
                 <div class="sub-section-content"><div id="anchorage-table-${mbcId}" class="sub-tabulator"></div></div>
             </div>
-            <div class="sub-section">
+            <div id="sub-section-port_activity-${mbcId}" class="sub-section ${pDone ? 'section-completed' : 'section-pending'}">
                 <div class="sub-section-header" data-section="port_activity">
-                    <span>Port Activity</span>
+                    <span class="sub-section-title">Port Activity
+                        <span id="port_activity-badge-${mbcId}" class="mbct-status-pill ${pDone ? 'completed' : 'pending'}">${pDone ? '✓ Completed' : 'Pending'}</span>
+                    </span>
                     <div class="sub-section-actions">
                         ${canAct ? `<button class="btn-sub-add" onclick="addSubRow('port_activity', ${mbcId})">+ Add</button>` : ''}
                         ${canAct ? `<button class="btn-sub-save" onclick="saveSubTable('port_activity', ${mbcId})">Save</button>` : ''}
+                        ${canAct ? `<button id="port_activity-complete-btn-${mbcId}" class="btn-sub-complete ${pDone ? 'is-completed' : ''}" onclick="toggleSectionComplete('port_activity', ${mbcId})">${pDone ? '✓ Completed' : '✓ Complete'}</button>` : ''}
                     </div>
                 </div>
                 <div class="sub-section-content"><div id="port_activity-table-${mbcId}" class="sub-tabulator"></div></div>
             </div>
-            <div class="sub-section">
+            <div id="sub-section-tug_activity-${mbcId}" class="sub-section ${tDone ? 'section-completed' : 'section-pending'}">
                 <div class="sub-section-header" data-section="tug_activity">
-                    <span>Tug Activity</span>
+                    <span class="sub-section-title">Tug Activity
+                        <span id="tug_activity-badge-${mbcId}" class="mbct-status-pill ${tDone ? 'completed' : 'pending'}">${tDone ? '✓ Completed' : 'Pending'}</span>
+                    </span>
                     <div class="sub-section-actions">
                         ${canAct ? `<button class="btn-sub-add" onclick="addTugActivityRow(${mbcId})">+ Add</button>` : ''}
                         ${canAct ? `<button class="btn-sub-save" onclick="saveSubTable('tug_activity', ${mbcId})">Save</button>` : ''}
+                        ${canAct ? `<button id="tug_activity-complete-btn-${mbcId}" class="btn-sub-complete ${tDone ? 'is-completed' : ''}" onclick="toggleSectionComplete('tug_activity', ${mbcId})">${tDone ? '✓ Completed' : '✓ Complete'}</button>` : ''}
                     </div>
                 </div>
                 <div class="sub-section-content"><div id="tug_activity-table-${mbcId}" class="sub-tabulator"></div></div>
@@ -1083,11 +1304,101 @@ async function loadAvailableDocs() {
         `;
 
         modalBody.appendChild(subContainer);
+        updateModalCompletionBadge(data);
         document.getElementById('detailsModal').classList.add('active');
 
         subTables[mbcId] = {};
         currentBlQty = data.bl_quantity;
         await initSubTables(mbcId, operationType, data.bl_quantity);
+    }
+
+    function updateModalCompletionBadge(data) {
+        const badge = document.getElementById('modalCompletionBadge');
+        if (!badge || !data) return;
+        const doneCount = (data.anchorage_completed ? 1 : 0)
+            + (data.port_activity_completed ? 1 : 0)
+            + (data.tug_activity_completed ? 1 : 0);
+        const allDone = !!(data.anchorage_completed && data.port_activity_completed && data.tug_activity_completed);
+        badge.style.display = 'inline-block';
+        badge.className = `mbct-status-pill ${allDone ? 'completed' : 'pending'}`;
+        badge.textContent = allDone ? '✓ Completed' : `Pending (${doneCount}/3)`;
+    }
+
+    function applySectionCompletionUI(section, mbcId, isDone) {
+        const wrapper = document.getElementById(`sub-section-${section}-${mbcId}`);
+        if (wrapper) {
+            wrapper.classList.toggle('section-completed', isDone);
+            wrapper.classList.toggle('section-pending', !isDone);
+        }
+        const badge = document.getElementById(`${section}-badge-${mbcId}`);
+        if (badge) {
+            badge.className = `mbct-status-pill ${isDone ? 'completed' : 'pending'}`;
+            badge.textContent = isDone ? '✓ Completed' : 'Pending';
+        }
+        const btn = document.getElementById(`${section}-complete-btn-${mbcId}`);
+        if (btn) {
+            btn.classList.toggle('is-completed', isDone);
+            btn.textContent = isDone ? '✓ Completed' : '✓ Complete';
+            btn.title = isDone ? 'Click to reopen as Pending' : 'Mark this table as Complete';
+        }
+    }
+
+    async function toggleSectionComplete(section, mbcId) {
+        if (!currentModalData || currentModalData.id !== mbcId) return;
+        const field = `${section}_completed`;
+        const currentlyDone = !!currentModalData[field];
+        const nextState = !currentlyDone;
+
+        if (currentlyDone) {
+            if (!confirm('Reopen this table as Pending?')) return;
+        } else if (dirtySubSections[section]) {
+            await saveSubTable(section, mbcId, true);
+            if (dirtySubSections[section]) {
+                return;
+            }
+        }
+
+        try {
+            const res = await fetch('/api/module/MBCT01/complete', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({mbc_id: mbcId, section: section, completed: nextState})
+            });
+            const result = await res.json();
+            if (!res.ok || !result.success) {
+                alert(result.error || 'Failed to update completion status.');
+                return;
+            }
+
+            currentModalData.anchorage_completed = result.anchorage_completed;
+            currentModalData.port_activity_completed = result.port_activity_completed;
+            currentModalData.tug_activity_completed = result.tug_activity_completed;
+            currentModalData.is_completed = result.is_completed;
+
+            applySectionCompletionUI('anchorage', mbcId, result.anchorage_completed);
+            applySectionCompletionUI('port_activity', mbcId, result.port_activity_completed);
+            applySectionCompletionUI('tug_activity', mbcId, result.tug_activity_completed);
+            updateModalCompletionBadge(currentModalData);
+
+            const row = table.getRows().find(r => r.getData().id === mbcId);
+            if (row) {
+                row.update({
+                    anchorage_completed: result.anchorage_completed,
+                    port_activity_completed: result.port_activity_completed,
+                    tug_activity_completed: result.tug_activity_completed,
+                    is_completed: result.is_completed
+                });
+                row.reformat();
+            }
+
+            if (result.pending_count !== undefined) {
+                updatePendingCount(result.pending_count);
+            }
+            showSubStatus(section, mbcId, nextState ? 'Marked Completed' : 'Marked Pending');
+        } catch (e) {
+            console.error('Error toggling completion:', e);
+            alert('Error updating completion status.');
+        }
     }
 
     // Build the modal title: "<doc> — <MBC name> | Cargo: <names> (<operation>)".
@@ -2366,12 +2677,14 @@ if (type === 'cleaning') {
             doc_num: '',
             mbc_id: '',
             mbc_name: '',
+            mbc_owner_name: '',
             load_port: '',
             cargo_type: '',
             cargo_name: '',
             bl_quantity: ''
         }, true);
-        markDirty();
+        headerDirty = true;
+        showUnsavedBanner();
         const curRows = table.getData().length;
         const totalEl = document.getElementById('totalCount');
         if (totalEl) {
@@ -2401,6 +2714,12 @@ if (type === 'cleaning') {
             }
             if (currentMbcId === id) closeDetailsModal();
             row.delete();
+            if (result.pending_count !== undefined) {
+                updatePendingCount(result.pending_count);
+            }
+            const curRows = table.getData().length;
+            document.getElementById('rowCount').textContent = curRows;
+            document.getElementById('totalCount').textContent = curRows;
         });
     }
 
@@ -2654,11 +2973,12 @@ if (type === 'cleaning') {
     function initFilterConfig() {
         FILTER_CONFIG = {
             operation_type: { label: 'Operation Type', type: 'multi',    values: ['Import', 'Export'] },
-            doc_num:        { label: 'MBC Doc',         type: 'contains' },
-            mbc_name:       { label: 'MBC Name',        type: 'contains' },
+            doc_num:           { label: 'MBC Doc',         type: 'contains' },
+            mbc_name:          { label: 'MBC Name',        type: 'contains' },
+            mbc_owner_name:    { label: 'MBC Owner',       type: 'contains' },
             cargo_type:     { label: 'Cargo Type',      type: 'multi',    values: cargoTypes },
-            doc_date:       { label: 'Doc Date',        type: 'range' },
-            doc_status:     { label: 'Status',          type: 'multi',    values: ['Draft', 'Approved'] },
+            doc_date:          { label: 'Doc Date',        type: 'range' },
+            completion_status: { label: 'Status',          type: 'multi',    values: ['Pending', 'Completed'] },
         };
     }
 

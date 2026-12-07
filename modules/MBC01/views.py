@@ -115,7 +115,14 @@ def save():
     else:
         data['doc_status'] = 'Draft'
 
-    row_id, doc_num = model.save_header(data)
+    creator_info = None
+    if is_new:
+        creator_info = {
+            'user_id': session.get('user_id'),
+            'username': session.get('username') or data.get('created_by') or 'admin',
+        }
+
+    row_id, doc_num = model.save_header(data, creator_info=creator_info)
     return jsonify({'id': row_id, 'doc_num': doc_num, 'doc_status': data.get('doc_status', 'Draft')})
 
 
