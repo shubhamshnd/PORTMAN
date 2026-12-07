@@ -103,6 +103,7 @@ def test_mbc01_save_header_update_does_not_reinsert_mbct01():
 def test_set_section_completion_states_and_pending_count():
     # Partial completion -> is_completed False
     with patched_db(mbct01_model, [
+        {'id': 101, 'created_by': 'marine'},
         {'anchorage_completed': True, 'port_activity_completed': False, 'tug_activity_completed': False},
         {'cnt': 4},
     ]) as (conn, cur):
@@ -116,11 +117,13 @@ def test_set_section_completion_states_and_pending_count():
         'is_completed': False,
         'pending_count': 4,
     }
-    assert 'SET anchorage_completed = %s' in cur.queries[0][0]
+    assert 'INSERT INTO mbct01_header' in cur.queries[1][0]
+    assert 'anchorage_completed' in cur.queries[1][0]
     assert conn.committed and conn.closed
 
     # All three completed -> is_completed True
     with patched_db(mbct01_model, [
+        {'id': 101, 'created_by': 'marine'},
         {'anchorage_completed': True, 'port_activity_completed': True, 'tug_activity_completed': True},
         {'cnt': 3},
     ]) as (conn, cur):
@@ -199,17 +202,18 @@ def test_mbct01_routes_data_and_complete():
         # Note: views imports get_pending_count directly, so patch views.get_pending_count
         pass
 
-    with patched_db(mbct01_views, [sample_rows, {'cnt': 5}]) as (conn, cur):
+    with patched_db(mbct01_views, [{'cnt': 1}, sample_rows]) as (conn, cur):
         with patch.object(mbct01_views, 'get_pending_count', return_value=5):
             filt = json.dumps([{'field': 'completion_status', 'type': 'multi', 'values': ['Pending']}])
-            resp = client.get(f'/api/module/MBCT01/data?filters={filt}')
+            resp = client.get(f'/api/module/MBCT01/data?page=1&size=20&filters={filt}')
             assert resp.status_code == 200
             body = resp.get_json()
             assert body['pending_count'] == 5
             assert body['total'] == 1
+            assert body['last_page'] == 1
             assert body['data'][0]['created_by'] == 'marine'
             assert body['data'][0]['is_completed'] is False
-            assert 'NOT (COALESCE(h.anchorage_completed, FALSE)' in cur.queries[0][0]
+            assert 'NOT (COALESCE(h.anchorage_completed, FALSE)' in cur.queries[1][0]
 
 
 if __name__ == '__main__':

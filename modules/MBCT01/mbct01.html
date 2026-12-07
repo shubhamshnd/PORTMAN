@@ -609,7 +609,6 @@
 </div>
 
 <div class="toolbar">
-    {% if permissions.can_add %}<button class="btn btn-add" onclick="addRow()">+ Add Row</button>{% endif %}
     {% if permissions.can_delete %}<button class="btn btn-delete" onclick="deleteSelected()">Delete Selected</button>{% endif %}
     {% if permissions.can_add or permissions.can_edit %}<button class="btn btn-save" onclick="saveAll()">Save (Ctrl+S)</button>{% endif %}
     {% if permissions.can_edit or permissions.can_add %}<button id="editModeBtn" class="btn" style="font-size:12px;padding:4px 12px;background:#805ad5;color:white;border:none;" onclick="toggleEditMode()">✏️ Edit</button>{% endif %}
@@ -882,7 +881,6 @@ async function loadAvailableDocs() {
     }
 
     async function loadMasterData() {
-        await loadAvailableDocs();
         const [dsRes, mbcRes, otRes, ctRes, cnRes, uomRes, berthRes, pplRes, custRes, equipRes, tugRes, configRes, portRes, actRes] = await Promise.all([
             fetch('/api/module/MBCDS01/all').catch(() => null),
             fetch('/api/module/MBCM01/all').catch(() => null),
@@ -986,59 +984,7 @@ async function loadAvailableDocs() {
             },
             {title: "Operation Type", field: "operation_type", editor: false, width: 110,
                 editorParams: {values: {'Import': 'Import', 'Export': 'Export'}}},
-            {title: "Doc Num", field: "doc_num", width: 140, 
-                editor: canEdit ? "list" : false, 
-                editorParams: function(cell) {
-                    return {
-                        values: availableDocs,
-                        autocomplete: true,
-                        listOnEmpty: true,
-                        clearable: true,
-                        itemFormatter: function(label, value, item, element) {
-                            const mbc = item?.mbc_name || (availableDocsMap[value] ? availableDocsMap[value].mbc_name : '') || '';
-                            if (mbc) {
-                                return `<div style="display:flex;align-items:center;gap:6px;padding:2px 0;">` +
-                                       `<span style="font-weight:600;">${label}</span>` +
-                                       `<span style="opacity:0.75;font-size:11.5px;white-space:nowrap;">(${mbc})</span>` +
-                                       `</div>`;
-                            }
-                            return `<span style="font-weight:600;">${label}</span>`;
-                        },
-                        filterFunc: function(term, label, value, item) {
-                            if (!term) return true;
-                            const t = String(term).toLowerCase().trim();
-                            const docStr = String(label || '').toLowerCase();
-                            const mbc = String(item?.mbc_name || (availableDocsMap[value] ? availableDocsMap[value].mbc_name : '') || '').toLowerCase();
-                            return docStr.includes(t) || mbc.includes(t) || `${docStr} (${mbc})`.includes(t) || `${docStr} ( ${mbc} )`.includes(t);
-                        }
-                    };
-                },
-                cellEdited: function(cell) {
-                    const row = cell.getRow();
-                    const docVal = cell.getValue();
-                    const doc = availableDocsMap[docVal] || Object.values(availableDocsMap).find(d => 
-                        d.doc_num === docVal || 
-                        String(d.id) === String(docVal) ||
-                        (d.mbc_name && d.mbc_name.toLowerCase() === String(docVal).toLowerCase())
-                    );
-                    if (doc) {
-                        row.update({
-                            mbc_id: doc.id,
-                            doc_num: doc.doc_num,
-                            doc_date: doc.doc_date,
-                            mbc_name: doc.mbc_name,
-                            mbc_owner_name: doc.mbc_owner_name || '',
-                            operation_type: doc.operation_type,
-                            load_port: doc.load_port,
-                            cargo_name: doc.cargo_name,
-                            bl_quantity: doc.bl_quantity,
-                            doc_status: doc.doc_status
-                        });
-                        headerDirty = true;
-                        showUnsavedBanner();
-                    }
-                }
-            },
+            {title: "Doc Num", field: "doc_num", width: 140, editor: false},
             {title: "Doc Series", field: "doc_series", editor: false, width: 100,
                 editorParams: {values: dsOptions, autocomplete: true, allowEmpty: true}},
             {title: "Doc Date", field: "doc_date", width: 110, editor: false, formatter: dateCellFormatter},

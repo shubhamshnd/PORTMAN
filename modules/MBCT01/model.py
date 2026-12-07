@@ -166,20 +166,25 @@ SECTION_COMPLETION_COLS = {
 }
 
 COMPLETED_EXPR = (
-    "(COALESCE(anchorage_completed, FALSE) "
-    "AND COALESCE(port_activity_completed, FALSE) "
-    "AND COALESCE(tug_activity_completed, FALSE))"
+    "(COALESCE(h.anchorage_completed, FALSE) "
+    "AND COALESCE(h.port_activity_completed, FALSE) "
+    "AND COALESCE(h.tug_activity_completed, FALSE))"
 )
 
 
 def get_pending_count(cur=None):
-    """Return total number of MBCT01 entries whose timing entry is still pending."""
+    """Return total number of MBCs whose timing entry is still pending."""
     own_conn = None
     if cur is None:
         own_conn = get_db()
         cur = get_cursor(own_conn)
     try:
-        cur.execute(f"SELECT COUNT(*) AS cnt FROM mbct01_header WHERE NOT {COMPLETED_EXPR}")
+        cur.execute(
+            f"""SELECT COUNT(*) AS cnt
+                FROM mbc_header m
+                LEFT JOIN mbct01_header h ON h.mbc_id = m.id
+                WHERE NOT {COMPLETED_EXPR}"""
+        )
         row = cur.fetchone()
         return int(row['cnt']) if row else 0
     finally:
@@ -196,19 +201,23 @@ def set_section_completion(mbc_id, section, completed):
     conn = get_db()
     cur = get_cursor(conn)
     try:
+        cur.execute("SELECT id, created_by FROM mbc_header WHERE id = %s", (mbc_id,))
+        mbc_row = cur.fetchone()
+        if not mbc_row:
+            conn.rollback()
+            return None
+
         cur.execute(
-            f"""UPDATE mbct01_header
-                SET {col} = %s
-                WHERE mbc_id = %s
+            f"""INSERT INTO mbct01_header (mbc_id, created_by, {col})
+                VALUES (%s, jsonb_build_object('username', COALESCE(%s, '')), %s)
+                ON CONFLICT (mbc_id) DO UPDATE SET
+                    {col} = EXCLUDED.{col}
                 RETURNING COALESCE(anchorage_completed, FALSE) AS anchorage_completed,
                           COALESCE(port_activity_completed, FALSE) AS port_activity_completed,
                           COALESCE(tug_activity_completed, FALSE) AS tug_activity_completed""",
-            (bool(completed), mbc_id)
+            (mbc_id, mbc_row.get('created_by'), bool(completed))
         )
         row = cur.fetchone()
-        if not row:
-            conn.rollback()
-            return None
         conn.commit()
         pending_count = get_pending_count(cur)
         is_completed = bool(
