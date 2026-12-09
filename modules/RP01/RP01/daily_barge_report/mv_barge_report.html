@@ -955,6 +955,23 @@
     function downloadBtnFormatter() {
         return '<button class="dl-btn">&#8595; Excel</button>';
     }
+    function formatDmyFromAny(val) {
+        if (!val) return "";
+        const raw = String(val).trim();
+        const dmy = raw.match(/^(\d{2})-(\d{2})-(\d{4})\s+(\d{2}):(\d{2})(?::\d{2})?$/);
+        if (dmy) return `${dmy[1]}-${dmy[2]}-${dmy[3]} ${dmy[4]}:${dmy[5]}`;
+        const iso = raw.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
+        if (iso) return `${iso[3]}-${iso[2]}-${iso[1]} ${iso[4]}:${iso[5]}`;
+        const d = new Date(raw);
+        if (isNaN(d.getTime())) return "";
+        const dd = String(d.getDate()).padStart(2, '0');
+        const mm = String(d.getMonth() + 1).padStart(2, '0');
+        const yyyy = d.getFullYear();
+        const hh = String(d.getHours()).padStart(2, '0');
+        const min = String(d.getMinutes()).padStart(2, '0');
+        return `${dd}-${mm}-${yyyy} ${hh}:${min}`;
+    }
+
     function dateTimeEditor(cell, onRendered, success, cancel) {
 
         const input = document.createElement("input");
@@ -966,7 +983,8 @@
         input.style.border = "none";
         input.style.padding = "4px";
 
-        input.value = cell.getValue() || "";
+        const rawVal = cell.getValue();
+        input.value = formatDmyFromAny(rawVal) || rawVal || "";
 
         input.addEventListener("input", function () {
 
@@ -1299,20 +1317,8 @@
             return '—';
         }
 
-        const d = new Date(v);
-
-        if (isNaN(d.getTime())) {
-            return v;
-        }
-
-        const dd = String(d.getDate()).padStart(2, '0');
-        const mm = String(d.getMonth() + 1).padStart(2, '0');
-        const yyyy = d.getFullYear();
-
-        const hh = String(d.getHours()).padStart(2, '0');
-        const min = String(d.getMinutes()).padStart(2, '0');
-
-        return `${dd}-${mm}-${yyyy} ${hh}:${min}`;
+        const formatted = formatDmyFromAny(v);
+        return formatted || v;
     }
 
     function calcMbcTat(start, end) {
