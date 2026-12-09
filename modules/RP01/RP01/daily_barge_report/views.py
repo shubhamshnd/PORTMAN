@@ -51,7 +51,8 @@ def _fmt_dt(val):
         return dt.strftime('%d-%m-%Y %H:%M')
 
     except Exception:
-        return ''
+        dt = safe_dt(val)
+        return dt.strftime('%d-%m-%Y %H:%M') if dt else ''
 
 def _safe_float(val):
     try:
@@ -2327,11 +2328,14 @@ def mbc_berth_details():
         val = str(val).strip()
         if len(val) >= 10 and val[4] == '-':
             return val
-        try:
-            dt = datetime.strptime(val, '%d-%m-%Y %H:%M')
-            return dt.strftime('%Y-%m-%d %H:%M:%S')
-        except Exception:
-            return val
+        for fmt in ('%d-%m-%Y %H:%M', '%d-%m-%Y %H:%M:%S'):
+            try:
+                dt = datetime.strptime(val, fmt)
+                return dt.strftime('%Y-%m-%d %H:%M:%S')
+            except Exception:
+                pass
+        dt = safe_dt(val)
+        return dt.strftime('%Y-%m-%d %H:%M:%S') if dt else val
 
     cur.execute("""
         UPDATE mbc_discharge_port_lines
