@@ -187,6 +187,10 @@ LIVE_CARGO_QUERY = """
             FROM lueu_lines
             WHERE source_type = 'MBC'
               AND is_deleted = false
+              AND NULLIF(TRIM(entry_date), '') IS NOT NULL
+              AND LEFT(TRIM(entry_date), 10) ~ '^\\d{4}-\\d{2}-\\d{2}$'
+              AND TO_DATE(LEFT(TRIM(entry_date), 10), 'YYYY-MM-DD') >= %(live_from)s::date
+              AND TO_DATE(LEFT(TRIM(entry_date), 10), 'YYYY-MM-DD') < %(live_to)s::date
             GROUP BY source_id
         ) mbc
             ON mbc.source_id = h.id
@@ -216,17 +220,17 @@ LIVE_CARGO_QUERY = """
           AND (
                 (
                     COALESCE(dp.unloading_commenced, elp.loading_commenced) BETWEEN
-                        (%s::date + INTERVAL '6 hours')
+                        (%(live_from)s::date + INTERVAL '6 hours')
                     AND
-                        (%s::date + INTERVAL '6 hours')
+                        (%(live_to)s::date + INTERVAL '6 hours')
                 )
                 OR
                 (
                     COALESCE(dp.unloading_completed, elp.loading_completed) IS NOT NULL
                     AND COALESCE(dp.unloading_completed, elp.loading_completed) BETWEEN
-                        (%s::date + INTERVAL '6 hours')
+                        (%(live_from)s::date + INTERVAL '6 hours')
                     AND
-                        (%s::date + INTERVAL '6 hours')
+                        (%(live_to)s::date + INTERVAL '6 hours')
                 )
           )
 
@@ -391,6 +395,10 @@ LIVE_CARGO_QUERY = """
 
             WHERE source_type = 'VCN'
               AND is_deleted = false
+              AND NULLIF(TRIM(entry_date), '') IS NOT NULL
+              AND LEFT(TRIM(entry_date), 10) ~ '^\\d{4}-\\d{2}-\\d{2}$'
+              AND TO_DATE(LEFT(TRIM(entry_date), 10), 'YYYY-MM-DD') >= %(live_from)s::date
+              AND TO_DATE(LEFT(TRIM(entry_date), 10), 'YYYY-MM-DD') < %(live_to)s::date
 
             GROUP BY
                 LOWER(
@@ -465,17 +473,17 @@ LIVE_CARGO_QUERY = """
                     va.first_anchorage_arrival,
                     CASE WHEN vh.doc_date IS NOT NULL THEN vh.doc_date::timestamp + INTERVAL '6 hours' END
                 ) BETWEEN
-                    (%s::date + INTERVAL '6 hours')
+                    (%(live_from)s::date + INTERVAL '6 hours')
                 AND
-                    (%s::date + INTERVAL '6 hours')
+                    (%(live_to)s::date + INTERVAL '6 hours')
             )
             OR
             (
                 COALESCE(la.last_discharge_completed, lvo.max_end, NULLIF(TRIM(lh.discharge_completed::text), '')::timestamp, va.last_anchorage_departure) IS NOT NULL
                 AND COALESCE(la.last_discharge_completed, lvo.max_end, NULLIF(TRIM(lh.discharge_completed::text), '')::timestamp, va.last_anchorage_departure) BETWEEN
-                    (%s::date + INTERVAL '6 hours')
+                    (%(live_from)s::date + INTERVAL '6 hours')
                 AND
-                    (%s::date + INTERVAL '6 hours')
+                    (%(live_to)s::date + INTERVAL '6 hours')
             )
           )
 
@@ -821,12 +829,10 @@ def get_cargo_report():
 
             cur.execute(
                 query,
-                (
-                    live_from.isoformat(), live_to.isoformat(),
-                    live_from.isoformat(), live_to.isoformat(),
-                    live_from.isoformat(), live_to.isoformat(),
-                    live_from.isoformat(), live_to.isoformat()
-                )
+                {
+                    'live_from': live_from.isoformat(),
+                    'live_to': live_to.isoformat(),
+                }
             )
             live_rows = cur.fetchall()
 
@@ -1123,12 +1129,10 @@ def download_cargo_handling_report():
 
             cur.execute(
                 query,
-                (
-                    live_from.isoformat(), live_to.isoformat(),
-                    live_from.isoformat(), live_to.isoformat(),
-                    live_from.isoformat(), live_to.isoformat(),
-                    live_from.isoformat(), live_to.isoformat()
-                )
+                {
+                    'live_from': live_from.isoformat(),
+                    'live_to': live_to.isoformat(),
+                }
             )
             live_rows = cur.fetchall()
             print("CARGO REPORT DOWNLOAD LIVE ROW COUNT:", len(live_rows))
