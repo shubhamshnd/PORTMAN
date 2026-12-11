@@ -685,7 +685,7 @@ def _fetch_data(report_date):
                         f"{' - ' + crane if crane else ''} "
                         f"(Bal:{int(round(balance_qty))} MT)"
                     )
-                elif status == 'waiting_discharge' and bl_qty:
+                elif status in ('waiting_discharge', 'at_gull_loaded') and bl_qty:
                     entry = f"{bn} ({int(round(bl_qty))} MT)"
 
                 else:
@@ -740,7 +740,7 @@ def _fetch_data(report_date):
         )
 
         v['num_barges'] = len({
-            name.split('/')[0].strip()
+            name.split('/')[0].split('(')[0].strip()
             for key in active_statuses
             for name in bs.get(key, [])
         }) or ''
@@ -1091,11 +1091,11 @@ SELECT
     p.vessel_unloaded_by AS equipment,
     h.cargo_name,
 
-    h.bl_quantity AS bl_quantity,
+    COALESCE(h.bl_quantity, 0) AS bl_quantity,
 
     COALESCE(l.actual_qty, 0) AS actual_quantity,
 
-    (h.bl_quantity - COALESCE(l.actual_qty, 0)) AS discharge_quantity,
+    (COALESCE(h.bl_quantity, 0) - COALESCE(l.actual_qty, 0)) AS discharge_quantity,
 
     p.vessel_arrival_port,
     p.unloading_commenced,
@@ -1238,7 +1238,7 @@ def _fetch_upcoming_mbcs(report_date):
             h.mbc_name,
             m.mbc_owner_name AS owner,
             h.cargo_name,
-            h.bl_quantity,
+            COALESCE(h.bl_quantity, 0) AS bl_quantity,
 
             l.fwd_draft,
             l.mid_draft,
@@ -5253,7 +5253,7 @@ def daily_ops_preview():
             </td>
 
             <td style='border:1px solid #ccc;padding:8px;text-align:right'>
-                {float(m['discharge_quantity']):,.2f}
+                {float(m['discharge_quantity'] or 0):,.2f}
             </td>
         </tr>
         """
@@ -5299,7 +5299,7 @@ def daily_ops_preview():
             </td>
 
             <td style='border:1px solid #ccc;padding:8px;text-align:right'>
-                {float(m['bl_quantity']):,.2f}
+                {float(m['bl_quantity'] or 0):,.2f}
             </td>
 
             <td style='border:1px solid #ccc;padding:8px;text-align:center'>
