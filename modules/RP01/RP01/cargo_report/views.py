@@ -4,6 +4,8 @@ from flask import (
     jsonify, send_file
 )
 from functools import wraps
+from collections import defaultdict
+from difflib import SequenceMatcher
 from io import BytesIO
 from datetime import datetime, date, timedelta
 import io
@@ -62,12 +64,12 @@ def cargo_report_index():
 # =========================================================
 # CARGO HANDLING DATA-SOURCE CUTOVER
 # =========================================================
-# 01-Apr-2026 to 30-Jun-2026 -> rp02_cargo_handling_backdated
-# 01-Jul-2026 onward          -> ORIGINAL LIVE QUERY BELOW
+# 01-Apr-2026 to 30-Apr-2026 -> rp02_cargo_handling_backdated + rp01_historical_lueu
+# 01-May-2026 onward          -> ORIGINAL LIVE QUERY (lueu_lines)
 # Before 01-Apr-2026         -> unavailable
 # =========================================================
 CARGO_BACKDATED_FROM = date(2026, 4, 1)
-CARGO_LIVE_FROM = date(2026, 7, 1)
+CARGO_LIVE_FROM = date(2026, 5, 1)
 
 
 
@@ -183,10 +185,11 @@ LIVE_CARGO_QUERY = """
         LEFT JOIN (
             SELECT
                 source_id,
-                SUM(COALESCE(quantity, 0)) AS actual_discharge
+                ROUND(SUM(COALESCE(quantity, 0)::numeric), 2) AS actual_discharge
             FROM lueu_lines
             WHERE source_type = 'MBC'
-              AND is_deleted = false
+              AND is_deleted IS NOT TRUE
+              AND quantity IS NOT NULL
               AND NULLIF(TRIM(entry_date), '') IS NOT NULL
               AND LEFT(TRIM(entry_date), 10) ~ '^\\d{4}-\\d{2}-\\d{2}$'
               AND TO_DATE(LEFT(TRIM(entry_date), 10), 'YYYY-MM-DD') >= %(live_from)s::date
@@ -216,7 +219,6 @@ LIVE_CARGO_QUERY = """
         ) inv ON TRUE
 
         WHERE COALESCE(dp.unloading_commenced, elp.loading_commenced) IS NOT NULL
-          AND COALESCE(dp.unloading_commenced, elp.loading_commenced) >= DATE '2026-05-01'
           AND (
                 (
                     COALESCE(dp.unloading_commenced, elp.loading_commenced) BETWEEN
@@ -383,18 +385,18 @@ LIVE_CARGO_QUERY = """
                 LOWER(TRIM(cargo_name))
                     AS match_cargo,
 
-                SUM(
+                ROUND(SUM(
                     COALESCE(
                         quantity,
                         split_quantity,
                         0
-                    )
-                ) AS actual_discharge
+                    )::numeric
+                ), 2) AS actual_discharge
 
             FROM lueu_lines
 
             WHERE source_type = 'VCN'
-              AND is_deleted = false
+              AND is_deleted IS NOT TRUE
               AND NULLIF(TRIM(entry_date), '') IS NOT NULL
               AND LEFT(TRIM(entry_date), 10) ~ '^\\d{4}-\\d{2}-\\d{2}$'
               AND TO_DATE(LEFT(TRIM(entry_date), 10), 'YYYY-MM-DD') >= %(live_from)s::date
@@ -455,15 +457,6 @@ LIVE_CARGO_QUERY = """
                 CASE WHEN vh.doc_date IS NOT NULL THEN vh.doc_date::timestamp + INTERVAL '6 hours' END
             ) IS NOT NULL
         )
-          AND (
-            COALESCE(
-                la.first_discharge_started,
-                lvo.min_start,
-                NULLIF(TRIM(lh.discharge_commenced::text), '')::timestamp,
-                va.first_anchorage_arrival,
-                CASE WHEN vh.doc_date IS NOT NULL THEN vh.doc_date::timestamp + INTERVAL '6 hours' END
-            ) >= DATE '2026-05-01'
-          )
           AND (
             (
                 COALESCE(
@@ -556,6 +549,164 @@ def _backdated_ts(column):
     """
 
 
+def _cargo_header_key(row):
+    """Deduplication/merge key so split-PO or partial-billing rows count actual_discharge once."""
+    if row.get('merge_key'):
+        return (row['merge_key'], row['vessel_type'])
+    if row['vessel_type'] == 'MV':
+        return (row['id'], row['vessel_type'], row['cargo_name'])
+    return (row['id'], row['vessel_type'])
+
+
+def _norm_vessel_key(name):
+    """Normalize vessel/barge names across rp02_cargo_handling_backdated and rp01_historical_lueu."""
+    s = (name or '').upper().strip()
+    s = re.sub(r'^(M\.?\s*V\.?|M\.?\s*B\.?\s*C\.?)\s+', '', s)
+    s = re.sub(r'\bI$', '1', s)
+    s = re.sub(r'(\D)0+(\d+)', r'\1\2', s)
+    return re.sub(r'[^A-Z0-9]+', '', s)
+
+
+def _attach_april_historical_discharge(cur, bd_rows, hist_from, hist_to_excl):
+    """Populate April actual_discharge on backdated rows from rp01_historical_lueu.
+
+    Uses vessel + operational-day matching so multi-trip MBCs map cleanly to each
+    trip and split-PO / partial-billing rows never double-count tonnage.
+    """
+    if not bd_rows or hist_from >= hist_to_excl:
+        return
+
+    cur.execute("""
+        SELECT
+            entry_date,
+            COALESCE(NULLIF(TRIM(source_display), ''), NULLIF(TRIM(barge_name), ''), '') AS vessel_ref,
+            COALESCE(quantity, 0)::numeric AS qty
+        FROM rp01_historical_lueu
+        WHERE entry_date >= %s::date
+          AND entry_date <  %s::date
+          AND quantity IS NOT NULL
+    """, (hist_from.isoformat(), hist_to_excl.isoformat()))
+    hist_rows = cur.fetchall()
+    if not hist_rows:
+        return
+
+    bd_keys = sorted({_norm_vessel_key(r.get('vessel_name')) for r in bd_rows if r.get('vessel_name')})
+    if not bd_keys:
+        return
+
+    mapped_cache = {}
+
+    def _map_to_bd_key(raw_name):
+        k = _norm_vessel_key(raw_name)
+        if k in mapped_cache:
+            return mapped_cache[k]
+        if k in bd_keys or not k:
+            mapped_cache[k] = k
+            return k
+        best, score = None, 0.0
+        for bk in bd_keys:
+            sc = SequenceMatcher(None, k, bk).ratio()
+            if sc > score:
+                best, score = bk, sc
+        res = best if score >= 0.85 else k
+        mapped_cache[k] = res
+        return res
+
+    hist_buckets = defaultdict(float)
+    for hr in hist_rows:
+        hk = _map_to_bd_key(hr['vessel_ref'])
+        if hk:
+            hist_buckets[(hk, hr['entry_date'])] += float(hr['qty'] or 0)
+
+    def _parse_iso_dt(val):
+        s = str(val or '').strip()
+        if not s or s == 'InProgress':
+            return None
+        try:
+            return datetime.fromisoformat(s.replace('\r', '').replace('\n', ''))
+        except ValueError:
+            return None
+
+    def _op_day(dt_obj):
+        return (dt_obj - timedelta(hours=6)).date()
+
+    trips = {}
+    trips_by_vk = defaultdict(list)
+    for row in bd_rows:
+        vk = _norm_vessel_key(row.get('vessel_name'))
+        vtype = (row.get('vessel_type') or '').strip().upper()
+        tkey = (vk, 'MV') if vtype == 'MV' else (vk, str(row.get('discharge_commenced') or ''))
+        if tkey not in trips:
+            comm_dt = _parse_iso_dt(row.get('discharge_commenced'))
+            comp_dt = _parse_iso_dt(row.get('discharge_completed'))
+            trip = {
+                'tkey': tkey,
+                'vk': vk,
+                'comm_dt': comm_dt,
+                'comp_dt': comp_dt,
+                'rows': [],
+                'bl_sum': 0.0,
+                'actual': 0.0,
+            }
+            trips[tkey] = trip
+            trips_by_vk[vk].append(trip)
+        trips[tkey]['rows'].append(row)
+        bl_val = _safe_number(row.get('bl_qty_mt'))
+        if bl_val > 0:
+            trips[tkey]['bl_sum'] += bl_val
+
+    default_end_day = hist_to_excl - timedelta(days=1)
+
+    for (vk, edate), qty in sorted(hist_buckets.items()):
+        if qty == 0:
+            continue
+        cand = trips_by_vk.get(vk, [])
+        if not cand:
+            continue
+        if len(cand) == 1:
+            cand[0]['actual'] += qty
+            continue
+
+        strict = []
+        for t in cand:
+            if not t['comm_dt']:
+                continue
+            c0 = _op_day(t['comm_dt'])
+            c1 = _op_day(t['comp_dt']) if t['comp_dt'] else default_end_day
+            if c0 <= edate <= c1:
+                strict.append((0 if t['actual'] == 0 else 1, abs((edate - c0).days), abs(t['bl_sum'] - (t['actual'] + qty)), t))
+        if strict:
+            strict.sort(key=lambda x: (x[0], x[1], x[2]))
+            strict[0][3]['actual'] += qty
+            continue
+
+        padded = []
+        for t in cand:
+            if not t['comm_dt']:
+                continue
+            c0 = _op_day(t['comm_dt']) - timedelta(days=1)
+            c1 = (_op_day(t['comp_dt']) if t['comp_dt'] else default_end_day) + timedelta(days=1)
+            if c0 <= edate <= c1:
+                padded.append((0 if t['actual'] == 0 else 1, abs((edate - _op_day(t['comm_dt'])).days), abs(t['bl_sum'] - (t['actual'] + qty)), t))
+        if padded:
+            padded.sort(key=lambda x: (x[0], x[1], x[2]))
+            padded[0][3]['actual'] += qty
+        else:
+            with_comm = [t for t in cand if t['comm_dt']]
+            target = min(with_comm, key=lambda t: abs((edate - _op_day(t['comm_dt'])).days)) if with_comm else cand[0]
+            target['actual'] += qty
+
+    for trip in trips.values():
+        alloc = round(trip['actual'], 2)
+        if alloc <= 0:
+            continue
+        merge_key = f"bd_{trip['tkey'][0]}_{trip['tkey'][1]}"
+        primary = next((r for r in trip['rows'] if _safe_number(r.get('bl_qty_mt')) > 0), trip['rows'][0])
+        for row in trip['rows']:
+            row['merge_key'] = merge_key
+            row['actual_discharge'] = str(alloc) if row is primary else '0'
+
+
 def _fetch_backdated_rows(cur, from_date, to_date):
     start = _parse_report_date(from_date)
     end = _parse_report_date(to_date)
@@ -563,12 +714,14 @@ def _fetch_backdated_rows(cur, from_date, to_date):
         return []
 
     start = max(start, CARGO_BACKDATED_FROM)
-    end = min(end, CARGO_LIVE_FROM - timedelta(days=1))
+    exclusive_end = end >= CARGO_LIVE_FROM
+    end = min(end, CARGO_LIVE_FROM)
     if start > end:
         return []
 
     commenced = _backdated_ts('discharge_commenced')
     completed = _backdated_ts('discharge_completed')
+    upper_op = '<' if exclusive_end else '<='
 
     sql = f"""
         SELECT
@@ -594,17 +747,20 @@ def _fetch_backdated_rows(cur, from_date, to_date):
             COALESCE(NULLIF(TRIM(status), ''), '-') AS status
         FROM rp02_cargo_handling_backdated
         WHERE
-            ({commenced}) BETWEEN (%s::date + INTERVAL '6 hours')
-                              AND (%s::date + INTERVAL '6 hours')
+            (({commenced}) >= (%s::date + INTERVAL '6 hours')
+             AND ({commenced}) {upper_op} (%s::date + INTERVAL '6 hours'))
             OR
-            (({completed}) IS NOT NULL AND
-             ({completed}) BETWEEN (%s::date + INTERVAL '6 hours')
-                              AND (%s::date + INTERVAL '6 hours'))
-        ORDER BY ({commenced}) DESC NULLS LAST
+            (({completed}) IS NOT NULL
+             AND ({completed}) >= (%s::date + INTERVAL '6 hours')
+             AND ({completed}) {upper_op} (%s::date + INTERVAL '6 hours'))
+        ORDER BY ({commenced}) DESC NULLS LAST, id ASC
     """
     cur.execute(sql, (start.isoformat(), end.isoformat(),
                       start.isoformat(), end.isoformat()))
-    return cur.fetchall()
+    rows = [dict(r) for r in cur.fetchall()]
+    hist_to_excl = end if exclusive_end else (end + timedelta(days=1) if start == end else end)
+    _attach_april_historical_discharge(cur, rows, start, min(hist_to_excl, CARGO_LIVE_FROM))
+    return rows
 
 
 
@@ -759,8 +915,8 @@ def _split_dates(from_date, to_date):
         return None, None, None, None, 'From Date should not be greater than To Date.'
 
     bd_from = start if start < CARGO_LIVE_FROM else None
-    bd_to = min(end, CARGO_LIVE_FROM - timedelta(days=1)) if bd_from else None
-    live_from = max(start, CARGO_LIVE_FROM) if end >= CARGO_LIVE_FROM else None
+    bd_to = min(end, CARGO_LIVE_FROM) if bd_from else None
+    live_from = max(start, CARGO_LIVE_FROM) if (end > CARGO_LIVE_FROM or (start >= CARGO_LIVE_FROM and end >= CARGO_LIVE_FROM)) else None
     live_to = end if live_from else None
     return bd_from, bd_to, live_from, live_to, None
 
@@ -860,20 +1016,7 @@ def get_cargo_report():
 
         for row in rows:
 
-            if row['vessel_type'] == 'MV':
-
-                header_key = (
-                    row['id'],
-                    row['vessel_type'],
-                    row['cargo_name']
-                )
-
-            else:
-
-                header_key = (
-                    row['id'],
-                    row['vessel_type']
-                )
+            header_key = _cargo_header_key(row)
 
 
             raw_actual = (
@@ -1417,20 +1560,7 @@ def download_cargo_handling_report():
             )
 
 
-            if row['vessel_type'] == 'MV':
-
-                header_key = (
-                    row['id'],
-                    row['vessel_type'],
-                    row['cargo_name']
-                )
-
-            else:
-
-                header_key = (
-                    row['id'],
-                    row['vessel_type']
-                )
+            header_key = _cargo_header_key(row)
 
 
             header_keys.append(
