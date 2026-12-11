@@ -360,10 +360,12 @@ def aichat_test():
     cfg = dict(_llm.get_config())
     posted = request.json or {}
     # Take the form's current values so a provider can be tested before saving.
-    for field in ('provider', 'base_url', 'gemini_api_key'):
+    for field in ('provider', 'base_url', 'gemini_api_key',
+                  'openai_url', 'openai_api_key'):
         if posted.get(field):
             cfg[field] = posted[field]
-    target = ('Gemini API' if _llm.provider(cfg) == _llm.GEMINI else cfg['base_url'])
+    target = {_llm.GEMINI: 'Gemini API',
+              _llm.OPENAI: cfg['openai_url']}.get(_llm.provider(cfg), cfg['base_url'])
     try:
         return jsonify({'success': True, 'target': target,
                         'models': _llm.list_models(cfg)})

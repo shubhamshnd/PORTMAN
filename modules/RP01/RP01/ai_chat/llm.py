@@ -1,6 +1,7 @@
-"""The model behind the chat: a self-hosted Ollama, or the Gemini API.
+"""The model behind the chat: a self-hosted Ollama, an OpenAI-compatible server
+(llama.cpp's llama-server, vLLM, ...), or the Gemini API.
 
-Both backends answer the same call - messages in, text out, optionally
+All backends answer the same call - messages in, text out, optionally
 constrained to a JSON schema - so nothing upstream knows or cares which is
 configured. Config lives in module_config under 'AICHAT'.
 
@@ -17,6 +18,7 @@ from database import get_module_config
 
 OLLAMA = 'ollama'
 GEMINI = 'gemini'
+OPENAI = 'openai'   # any /v1/chat/completions server, e.g. llama.cpp
 
 GEMINI_HOST = 'https://generativelanguage.googleapis.com/v1beta'
 
@@ -31,6 +33,11 @@ DEFAULTS = {
     'model':             'qwen2.5-coder:7b',
     'sql_model':         '',              # blank -> use `model`
     'keep_alive':        '30m',           # cold-loading per request is brutal
+
+    # -- self-hosted (OpenAI-compatible, e.g. llama.cpp) ----------------------
+    'openai_url':        'http://10.19.4.152:8080/v1/chat/completions',
+    'openai_model':      '',              # llama-server ignores it; blank = omit
+    'openai_api_key':    '',              # only if started with --api-key
 
     # -- hosted (Gemini) -----------------------------------------------------
     'gemini_api_key':    '',
@@ -54,7 +61,8 @@ def get_config():
 
 
 def provider(cfg):
-    return GEMINI if cfg.get('provider') == GEMINI else OLLAMA
+    p = cfg.get('provider')
+    return p if p in (GEMINI, OPENAI) else OLLAMA
 
 
 def chat(messages, cfg=None, schema=None, model=None, num_predict=None):
@@ -67,6 +75,8 @@ def chat(messages, cfg=None, schema=None, model=None, num_predict=None):
     cfg = cfg or get_config()
     if provider(cfg) == GEMINI:
         return _gemini_chat(messages, cfg, schema, num_predict)
+    if provider(cfg) == OPENAI:
+        return _openai_chat(messages, cfg, schema, num_predict)
     return _ollama_chat(messages, cfg, schema, model, num_predict)
 
 
@@ -82,6 +92,11 @@ def list_models(cfg=None):
         return sorted(
             m['name'].split('/')[-1] for m in r.json().get('models', [])
             if 'generateContent' in (m.get('supportedGenerationMethods') or []))
+    if provider(cfg) == OPENAI:
+        r = requests.get(openai_models_url(cfg['openai_url']),
+                         headers=_openai_headers(cfg), timeout=15)
+        _raise_with_body(r)
+        return [m['id'] for m in r.json().get('data', [])]
     r = requests.get(cfg['base_url'].rstrip('/') + '/api/tags', timeout=15)
     _raise_with_body(r)
     return [m['name'] for m in r.json().get('models', [])]
@@ -115,6 +130,48 @@ def _ollama_chat(messages, cfg, schema, model, num_predict):
                       json=payload, timeout=cfg['timeout'])
     _raise_with_body(r)
     return r.json()['message']['content']
+
+
+# -- OpenAI-compatible (llama.cpp) -------------------------------------------
+
+def openai_models_url(chat_url):
+    """.../v1/chat/completions -> .../v1/models"""
+    base = chat_url.strip().rstrip('/')
+    if base.endswith('/chat/completions'):
+        base = base[:-len('/chat/completions')]
+    return base + '/models'
+
+
+def _openai_headers(cfg):
+    key = (cfg.get('openai_api_key') or '').strip()
+    return {'Authorization': 'Bearer ' + key} if key else {}
+
+
+def _openai_chat(messages, cfg, schema, num_predict):
+    payload = {'messages': messages, 'stream': False,
+               'temperature': cfg['temperature'],
+               # Reasoning models (Qwen3 etc.) otherwise spend max_tokens
+               # thinking and truncate the JSON. Non-thinking servers ignore it.
+               'chat_template_kwargs': {'enable_thinking': False}}
+    if (cfg.get('openai_model') or '').strip():
+        payload['model'] = cfg['openai_model'].strip()
+    if num_predict:
+        payload['max_tokens'] = num_predict
+    if schema:
+        # llama-server compiles this into a grammar, so output is valid JSON.
+        payload['response_format'] = {
+            'type': 'json_schema',
+            'json_schema': {'name': 'reply', 'schema': schema}}
+    r = requests.post(cfg['openai_url'].strip(), json=payload,
+                      headers=_openai_headers(cfg), timeout=cfg['timeout'])
+    _raise_with_body(r)
+    choices = r.json().get('choices') or []
+    top = choices[0] if choices else {}
+    text = (top.get('message') or {}).get('content') or ''
+    if not text.strip() or (schema and top.get('finish_reason') == 'length'):
+        raise ValueError('Model server returned an empty or truncated answer '
+                         '(finish_reason %s)' % top.get('finish_reason', 'unknown'))
+    return text
 
 
 # -- Gemini ------------------------------------------------------------------

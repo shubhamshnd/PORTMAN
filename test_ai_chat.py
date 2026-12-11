@@ -544,7 +544,36 @@ def test_provider_defaults_to_self_hosted():
     assert llm.provider({}) == llm.OLLAMA
     assert llm.provider({'provider': 'ollama'}) == llm.OLLAMA
     assert llm.provider({'provider': 'gemini'}) == llm.GEMINI
+    assert llm.provider({'provider': 'openai'}) == llm.OPENAI
     assert llm.provider({'provider': 'nonsense'}) == llm.OLLAMA
+
+
+def test_openai_models_url():
+    u = 'http://10.19.4.152:8080/v1/chat/completions'
+    assert llm.openai_models_url(u) == 'http://10.19.4.152:8080/v1/models'
+    assert llm.openai_models_url(u + '/') == 'http://10.19.4.152:8080/v1/models'
+
+
+def test_openai_chat_sends_schema_and_reads_reply(monkeypatch):
+    sent = {}
+
+    class R:
+        status_code = 200
+        def json(self):
+            return {'choices': [{'message': {'content': '{"ok": true}'}}]}
+
+    def fake_post(url, json, headers, timeout):
+        sent.update(url=url, json=json, headers=headers)
+        return R()
+    monkeypatch.setattr(llm.requests, 'post', fake_post)
+    cfg = dict(llm.DEFAULTS, provider='openai', openai_api_key='k')
+    out = llm.chat([{'role': 'user', 'content': 'x'}], cfg=cfg,
+                   schema={'type': 'object'}, num_predict=50)
+    assert out == '{"ok": true}'
+    assert sent['url'] == llm.DEFAULTS['openai_url']
+    assert sent['json']['response_format']['json_schema']['schema'] == {'type': 'object'}
+    assert sent['json']['max_tokens'] == 50 and 'model' not in sent['json']
+    assert sent['headers'] == {'Authorization': 'Bearer k'}
 
 
 def test_gemini_schema_conversion():
@@ -686,3 +715,15 @@ def test_sql_prompt_teaches_the_series_pivot():
     assert 'chart.series' in prompt
     assert 'GROUP BY 1, 2' in prompt
     assert 'stacked_bar' in prompt
+
+
+def test_ask_is_refused_while_another_is_running():
+    from flask import Flask
+    app = Flask(__name__)
+    assert aiviews._ASK_LOCK.acquire(blocking=False)
+    try:
+        with app.test_request_context(json={'question': 'x'}):
+            resp, code = aiviews.ai_chat_ask.__wrapped__()
+        assert code == 429
+    finally:
+        aiviews._ASK_LOCK.release()

@@ -17,6 +17,7 @@ answerable from the dashboard skips the SQL stage entirely.
 import json
 import re
 import sqlite3
+import threading
 import time
 from datetime import date
 from functools import wraps
@@ -116,6 +117,10 @@ def _models_used(cfg):
     if llm.provider(cfg) == llm.GEMINI:
         name = cfg.get('gemini_model') or llm.DEFAULTS['gemini_model']
         return {'provider': llm.GEMINI, 'triage': name, 'sql': name,
+                'narrate': name, 'split': False}
+    if llm.provider(cfg) == llm.OPENAI:
+        name = cfg.get('openai_model') or cfg.get('openai_url')
+        return {'provider': llm.OPENAI, 'triage': name, 'sql': name,
                 'narrate': name, 'split': False}
     main = cfg.get('model')
     sql = cfg.get('sql_model') or main
@@ -653,9 +658,25 @@ def ai_chat_sources():
     })
 
 
+# ponytail: one question in flight app-wide so the model server is never asked
+# to run two at once. Per-process: correct under waitress (one process, many
+# threads); move to a pg_advisory_lock if the app ever runs multiple workers.
+_ASK_LOCK = threading.Lock()
+
+
 @bp.route('/api/module/RP01/ai-chat/ask', methods=['POST'])
 @login_required
 def ai_chat_ask():
+    if not _ASK_LOCK.acquire(blocking=False):
+        return jsonify({'error': 'The AI is answering another question right now. '
+                                 'Please try again in a moment.'}), 429
+    try:
+        return _ask()
+    finally:
+        _ASK_LOCK.release()
+
+
+def _ask():
     cfg = llm.get_config()
     if not cfg.get('enabled'):
         return jsonify({'error': 'AI chat is disabled. Enable it in Admin > AI Config.'}), 503

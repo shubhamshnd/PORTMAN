@@ -216,7 +216,7 @@
 
 <div id="aichat-tab" class="tab-content">
     <div class="admin-section">
-        <h3>AI Chat / Ollama</h3>
+        <h3>AI Chat</h3>
         <div class="toolbar">
             <button class="btn btn-save" onclick="saveAiConfig()">Save AI Config</button>
             <button class="btn" onclick="testAiConnection()">Test Connection</button>
@@ -230,6 +230,7 @@
                     <label>Model provider:<br>
                         <select id="aiProvider" onchange="aiProviderChanged()" style="width:100%;padding:6px;">
                             <option value="ollama">Self-hosted (Ollama)</option>
+                            <option value="openai">Self-hosted OpenAI-compatible (llama.cpp)</option>
                             <option value="gemini">Google Gemini API</option>
                         </select>
                     </label>
@@ -241,6 +242,16 @@
                         <div style="font-size:11px;color:#c0392b;margin-top:4px;">
                             Ollama has no authentication. This host must be reachable only from this app server.
                         </div>
+                    </div>
+                </div>
+
+                <div id="aiOpenaiFields">
+                    <div class="config-row">
+                        <label>Chat Completions URL:<br><input type="text" id="aiOpenaiUrl" placeholder="http://10.19.4.152:8080/v1/chat/completions" style="width:100%;padding:6px;"></label>
+                    </div>
+                    <div class="config-row" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+                        <label>Model name (blank = server default):<br><input type="text" id="aiOpenaiModel" placeholder="leave blank for llama-server" style="width:100%;padding:6px;"></label>
+                        <label>API key (only if server uses --api-key):<br><input type="password" id="aiOpenaiKey" placeholder="optional" style="width:100%;padding:6px;"></label>
                     </div>
                 </div>
 
@@ -1469,6 +1480,7 @@ async function loadGstConfig() {
 const AI_DEFAULTS = {
     provider: 'ollama',
     gemini_api_key: '', gemini_model: 'gemini-2.5-flash',
+    openai_url: 'http://10.19.4.152:8080/v1/chat/completions', openai_model: '', openai_api_key: '',
     base_url: 'http://localhost:11434', model: 'qwen2.5-coder:7b', sql_model: '',
     db_user: '', db_password: '',
     keep_alive: '30m', timeout: 180, temperature: 0, max_rows: 50000,
@@ -1476,10 +1488,11 @@ const AI_DEFAULTS = {
 };
 
 function aiProviderChanged() {
-    const gemini = document.getElementById('aiProvider').value === 'gemini';
-    document.getElementById('aiOllamaFields').style.display = gemini ? 'none' : '';
-    document.getElementById('aiOllamaModels').style.display = gemini ? 'none' : '';
-    document.getElementById('aiGeminiFields').style.display = gemini ? '' : 'none';
+    const p = document.getElementById('aiProvider').value;
+    document.getElementById('aiOllamaFields').style.display = p === 'ollama' ? '' : 'none';
+    document.getElementById('aiOllamaModels').style.display = p === 'ollama' ? '' : 'none';
+    document.getElementById('aiOpenaiFields').style.display = p === 'openai' ? '' : 'none';
+    document.getElementById('aiGeminiFields').style.display = p === 'gemini' ? '' : 'none';
 }
 
 async function loadAiConfig() {
@@ -1492,6 +1505,9 @@ async function loadAiConfig() {
     document.getElementById('aiProvider').value = c.provider;
     document.getElementById('aiGeminiKey').value = c.gemini_api_key;
     document.getElementById('aiGeminiModel').value = c.gemini_model;
+    document.getElementById('aiOpenaiUrl').value = c.openai_url;
+    document.getElementById('aiOpenaiModel').value = c.openai_model;
+    document.getElementById('aiOpenaiKey').value = c.openai_api_key;
     aiProviderChanged();
     document.getElementById('aiDbUser').value = c.db_user;
     document.getElementById('aiDbPassword').value = c.db_password;
@@ -1518,6 +1534,9 @@ async function saveAiConfig() {
         gemini_api_key: document.getElementById('aiGeminiKey').value.trim(),
         gemini_model: document.getElementById('aiGeminiModel').value.trim()
                       || AI_DEFAULTS.gemini_model,
+        openai_url: document.getElementById('aiOpenaiUrl').value.trim() || AI_DEFAULTS.openai_url,
+        openai_model: document.getElementById('aiOpenaiModel').value.trim(),
+        openai_api_key: document.getElementById('aiOpenaiKey').value.trim(),
         db_user: document.getElementById('aiDbUser').value.trim(),
         db_password: document.getElementById('aiDbPassword').value,
         keep_alive: document.getElementById('aiKeepAlive').value.trim() || AI_DEFAULTS.keep_alive,
@@ -1545,7 +1564,9 @@ async function testAiConnection() {
             body: JSON.stringify({
                 provider: document.getElementById('aiProvider').value,
                 base_url: document.getElementById('aiBaseUrl').value.trim(),
-                gemini_api_key: document.getElementById('aiGeminiKey').value.trim()
+                gemini_api_key: document.getElementById('aiGeminiKey').value.trim(),
+                openai_url: document.getElementById('aiOpenaiUrl').value.trim(),
+                openai_api_key: document.getElementById('aiOpenaiKey').value.trim()
             })
         });
         const d = await res.json();
