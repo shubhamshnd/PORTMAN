@@ -20,9 +20,13 @@
     .pill.warn b { color:#e53e3e; }
     .btn-refresh { margin-left:auto; background:#4a90d9; color:#fff; border:none;
                    border-radius:4px; padding:6px 14px; font-size:12px; cursor:pointer; text-decoration:none; }
-    .share { margin-top:24px; border:1px solid var(--border-color); border-radius:6px; padding:12px;
-             background:var(--bg-secondary); font-size:12px; }
-    .share h3 { margin:0 0 6px; font-size:14px; color:var(--text-primary); }
+    .btn-share { background:#805ad5; color:#fff; border:none; border-radius:4px; padding:6px 14px;
+                 font-size:12px; cursor:pointer; }
+    dialog.share { width:min(880px, 94vw); border:1px solid var(--border-color); border-radius:8px; padding:16px;
+                   background:var(--bg-secondary); color:var(--text-primary); font-size:12px; }
+    dialog.share::backdrop { background:rgba(0,0,0,.4); }
+    .share h3 { margin:0 0 6px; font-size:14px; color:var(--text-primary); display:flex; align-items:center; }
+    .share h3 button { margin-left:auto; }
     .share table { width:100%; border-collapse:collapse; margin-top:8px; }
     .share th, .share td { text-align:left; padding:5px 6px; border-top:1px solid var(--border-color); }
     .share input { font-size:12px; padding:4px 6px; border:1px solid var(--border-color); border-radius:3px;
@@ -54,13 +58,14 @@
     {% if c.clashes %}<span class="pill warn"><b>{{ c.clashes }}</b> berth clash{{ '' if c.clashes == 1 else 'es' }}</span>{% endif %}
     <span class="pill">as of {{ board.now.strftime('%d-%m-%Y %H:%M') }} IST</span>
     <a class="btn-refresh" href="{{ url_for('RP03.index') }}">Refresh</a>
+    {% if is_admin %}<button type="button" class="btn-share" onclick="document.getElementById('share').showModal()">Customer access</button>{% endif %}
 </div>
 
 {{ g.gantt(board, 'staff' if permissions.can_edit else 'view', url_for('RP03.assign')) }}
 
 {% if is_admin %}
-<div class="share" id="share">
-    <h3>Customer access</h3>
+<dialog class="share" id="share">
+    <h3>Customer access <button type="button" class="sec" onclick="this.closest('dialog').close()">Close</button></h3>
     <div>The customer sees this same board and sets <b>route</b> and <b>priority</b> (berth stays with you). Share this link with the login ID and password:</div>
     <div style="margin:6px 0;"><input type="text" readonly value="{{ share_link }}" style="width:420px;" onclick="this.select()">
         <button type="button" class="sec" onclick="navigator.clipboard.writeText(this.previousElementSibling.value);this.textContent='Copied'">Copy link</button></div>
@@ -95,6 +100,9 @@
         {% endfor %}
     </table>
     {% endif %}
-</div>
+</dialog>
+{# Reopen after create / reset / switch so the one-time password or error is not missed. #}
+<script>if ({{ 'true' if (share_secret or share_error) else 'false' }} || location.hash === '#share') {
+    history.replaceState(null, '', location.pathname); document.getElementById('share').showModal(); }</script>
 {% endif %}
 {% endblock %}
