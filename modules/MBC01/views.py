@@ -478,3 +478,51 @@ def serve_proof_doc(doc_id):
         mimetype=row['mime_type'] or 'application/octet-stream',
         as_attachment=as_attachment,
     )
+
+
+# ── Jaigarh feed: MBC loadings pushed from the Jaigarh port system ──────────
+from . import jaigarh  # noqa: E402
+
+
+@bp.route('/api/mbc/jaigarh-feed', methods=['POST'])
+def jaigarh_feed():
+    """Called by tools/jaigarh_mbc_feed/feed.py on the Jaigarh server; no login session, API key instead."""
+    key = os.environ.get('MBC_FEED_API_KEY', '')
+    if not key:
+        return jsonify({'error': 'Jaigarh feed is not enabled on this server (MBC_FEED_API_KEY not set)'}), 503
+    import secrets
+    if not secrets.compare_digest(request.headers.get('X-API-Key', ''), key):
+        return jsonify({'error': 'Invalid API key'}), 401
+    n, err = jaigarh.receive(request.get_json(silent=True))
+    if err:
+        return jsonify({'error': err}), 400
+    return jsonify({'received': n})
+
+
+@bp.route('/api/module/MBC01/jaigarh/pending')
+@login_required
+def jaigarh_pending():
+    if not get_perms().get('can_add'):
+        return jsonify({'error': 'No permission to add'}), 403
+    return jsonify(jaigarh.pending())
+
+
+@bp.route('/api/module/MBC01/jaigarh/import', methods=['POST'])
+@login_required
+def jaigarh_import():
+    if not get_perms().get('can_add'):
+        return jsonify({'error': 'No permission to add'}), 403
+    d = request.json or {}
+    res, err = jaigarh.import_vcn(d.get('vcn_num'), d.get('mbc_name'), d.get('customer_name'),
+                                  d.get('cargo_map'), session.get('username') or 'admin', session.get('user_id'))
+    if err:
+        return jsonify({'error': err}), 400
+    return jsonify(res)
+
+
+@bp.route('/api/module/MBC01/jaigarh/dismiss', methods=['POST'])
+@login_required
+def jaigarh_dismiss():
+    if not get_perms().get('can_add'):
+        return jsonify({'error': 'No permission to add'}), 403
+    return jsonify({'dismissed': jaigarh.dismiss((request.json or {}).get('vcn_num'), session.get('username'))})

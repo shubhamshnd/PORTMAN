@@ -108,23 +108,27 @@ def save_header(data, creator_info=None):
         cur.execute(f"INSERT INTO mbc_header ({', '.join(cols)}) VALUES ({', '.join(['%s']*len(cols))}) RETURNING id",
                    [data[c] for c in cols])
         row_id = cur.fetchone()['id']
-
-        cur.execute("SELECT to_regclass('public.mbct01_header') AS tbl")
-        has_mbct = cur.fetchone()
-        if has_mbct and has_mbct.get('tbl'):
-            if creator_info is None:
-                cb = data.get('created_by')
-                creator_info = {'username': cb} if cb else {}
-            cur.execute(
-                """INSERT INTO mbct01_header (mbc_id, created_by)
-                   VALUES (%s, %s::jsonb)
-                   ON CONFLICT (mbc_id) DO NOTHING""",
-                (row_id, json.dumps(creator_info))
-            )
+        if creator_info is None:
+            cb = data.get('created_by')
+            creator_info = {'username': cb} if cb else {}
+        ensure_mbct(cur, row_id, creator_info)
 
     conn.commit()
     conn.close()
     return row_id, data.get('doc_num')
+
+
+def ensure_mbct(cur, mbc_id, creator_info):
+    """Every new MBC gets its MBCT01 tracking row (when that module's table exists)."""
+    cur.execute("SELECT to_regclass('public.mbct01_header') AS tbl")
+    has_mbct = cur.fetchone()
+    if has_mbct and has_mbct.get('tbl'):
+        cur.execute(
+            """INSERT INTO mbct01_header (mbc_id, created_by)
+               VALUES (%s, %s::jsonb)
+               ON CONFLICT (mbc_id) DO NOTHING""",
+            (mbc_id, json.dumps(creator_info))
+        )
 
 
 def delete_header(row_id):

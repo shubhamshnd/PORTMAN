@@ -346,6 +346,7 @@
 
 <div class="toolbar">
     {% if permissions.can_add %}<button class="btn btn-add" onclick="addRow()">+ Add Row</button>{% endif %}
+    {% if permissions.can_add %}<button class="btn" style="background:#2c7a7b;color:white;border:none;" onclick="openJaigarhModal()">⇩ From Jaigarh</button>{% endif %}
     {% if permissions.can_delete %}<button class="btn btn-delete" onclick="deleteSelected()">Delete Selected</button>{% endif %}
     {% if permissions.can_add or permissions.can_edit %}<button class="btn btn-save" onclick="saveAll()">Save (Ctrl+S)</button>{% endif %}
     {% if permissions.can_edit or permissions.can_add %}<button id="editModeBtn" class="btn" style="font-size:12px;padding:4px 12px;background:#805ad5;color:white;border:none;" onclick="toggleEditMode()">✏️ Edit</button>{% endif %}
@@ -454,6 +455,19 @@
     </div>
 </div>
 <!-- Autosave Toast -->
+<!-- Import MBCs pushed from the Jaigarh port system -->
+<div id="jaigarhModal" class="detail-modal">
+    <div class="detail-modal-content">
+        <div class="detail-modal-header">
+            <h3 style="margin:0;">MBC loadings from Jaigarh</h3>
+            <button class="detail-modal-close" onclick="document.getElementById('jaigarhModal').classList.remove('active')">Close</button>
+        </div>
+        <div class="detail-modal-body">
+            <p style="font-size:12px;margin:0 0 10px;color:#718096;">Voyages loaded at Jaigarh in the last 30 days that are not in MBC01 yet. Check the names, then Import creates a Draft MBC with the load-port times and one customer line per cargo. Names you confirm are remembered for next time.</p>
+            <div id="jaigarhList">Loading…</div>
+        </div>
+    </div>
+</div>
 {% endblock %}
 
 {% block scripts %}
@@ -2326,6 +2340,67 @@ if (type === 'cleaning') {
         } catch(e) {}
     }
     // ── End saved filters ──────────────────────────────────────────────────────
+
+    // ── Import from Jaigarh ────────────────────────────────────────────────────
+    let jaigarhData = null;
+    const jEsc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const jDt = s => s ? s.replace('T', ' ').slice(5) : '-';
+    const jSel = (cls, list, pick) => `<select class="${cls}" style="max-width:220px;font-size:12px;"><option value="">— pick —</option>` +
+        list.map(x => `<option${x === pick ? ' selected' : ''}>${jEsc(x)}</option>`).join('') + '</select>';
+
+    async function openJaigarhModal() {
+        document.getElementById('jaigarhModal').classList.add('active');
+        const box = document.getElementById('jaigarhList');
+        box.textContent = 'Loading…';
+        const res = await fetch('/api/module/MBC01/jaigarh/pending');
+        jaigarhData = await res.json();
+        if (!res.ok) { box.textContent = jaigarhData.error || 'Could not load.'; return; }
+        const v = jaigarhData.voyages;
+        if (!v.length) { box.innerHTML = '<p>Nothing waiting. Voyages appear here after the Jaigarh feed sends them.</p>'; return; }
+        box.innerHTML = `<table style="width:100%;border-collapse:collapse;font-size:12px;">
+            <tr style="background:#edf2f7;text-align:left;"><th style="padding:6px;">Voyage (Jaigarh)</th><th>Times at Jaigarh</th><th>Cargo → PORTMAN cargo</th><th>MBC / Customer</th><th></th></tr>` +
+            v.map((x, i) => `<tr data-i="${i}" style="border-top:1px solid #e2e8f0;vertical-align:top;">
+              <td style="padding:6px;"><b>${jEsc(x.vessel)}</b><br>${jEsc(x.vcn_num)}<br><span style="color:#718096;">${jEsc(x.agent || '')}</span>
+                ${x.completed ? '' : '<br><span style="color:#c05621;">loading not completed</span>'}
+                ${x.possible_duplicates.length ? `<br><span style="color:#c53030;">Already entered? ${x.possible_duplicates.map(jEsc).join(', ')}</span>` : ''}</td>
+              <td style="padding:6px;white-space:nowrap;">ETA ${jDt(x.eta)}<br>Arrived ${jDt(x.ata)}<br>Sailed ${jDt(x.atd)}</td>
+              <td style="padding:6px;">${x.cargos.map(c => `<div style="margin-bottom:4px;">${jEsc(c.source)} <b>${c.qty.toFixed(2)}</b><br>` +
+                    jSel('j-cargo', jaigarhData.cargos, c.suggest).replace('<select', `<select data-src="${jEsc(c.source)}"`) + '</div>').join('')}
+                  Total <b>${x.total_qty.toFixed(2)}</b> MT</td>
+              <td style="padding:6px;">${jSel('j-mbc', jaigarhData.mbcs, x.suggest_mbc)}<br><span style="color:#718096;">${jEsc(x.vessel)}</span><br>
+                  ${jSel('j-cust', jaigarhData.customers, x.suggest_customer)}<br><span style="color:#718096;">${jEsc(x.customer_src)}</span></td>
+              <td style="padding:6px;white-space:nowrap;"><button class="btn btn-add" onclick="importJaigarh(${i}, this)">Import</button><br>
+                  <button class="btn" style="margin-top:4px;font-size:11px;" onclick="dismissJaigarh(${i})" title="Not ours, or already entered by hand">Dismiss</button></td>
+            </tr>`).join('') + '</table>';
+    }
+
+    async function importJaigarh(i, btn) {
+        const x = jaigarhData.voyages[i];
+        const tr = document.querySelector(`#jaigarhList tr[data-i="${i}"]`);
+        const cargo_map = {};
+        tr.querySelectorAll('select.j-cargo').forEach(s => { cargo_map[s.dataset.src] = s.value; });
+        const body = {vcn_num: x.vcn_num, mbc_name: tr.querySelector('select.j-mbc').value,
+                      customer_name: tr.querySelector('select.j-cust').value, cargo_map};
+        if (!body.mbc_name || !body.customer_name || Object.values(cargo_map).some(v => !v)) {
+            alert('Pick the MBC, the customer and a PORTMAN cargo for every Jaigarh cargo first.'); return;
+        }
+        if (x.possible_duplicates.length && !confirm(`${body.mbc_name} may already be entered (${x.possible_duplicates.join(', ')}). Import anyway?`)) return;
+        btn.disabled = true;
+        const res = await fetch('/api/module/MBC01/jaigarh/import', {method: 'POST',
+            headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+        const out = await res.json();
+        if (!res.ok) { btn.disabled = false; alert(out.error || 'Import failed.'); return; }
+        tr.innerHTML = `<td colspan="5" style="padding:6px;color:#276749;">✓ ${jEsc(x.vessel)} imported as <b>${jEsc(out.doc_num)}</b>. Add BCG no., Material PO and the loading times in its details.</td>`;
+        table.replaceData();
+    }
+
+    async function dismissJaigarh(i) {
+        const x = jaigarhData.voyages[i];
+        if (!confirm(`Hide ${x.vessel} (${x.vcn_num}) from this list?`)) return;
+        await fetch('/api/module/MBC01/jaigarh/dismiss', {method: 'POST',
+            headers: {'Content-Type': 'application/json'}, body: JSON.stringify({vcn_num: x.vcn_num})});
+        document.querySelector(`#jaigarhList tr[data-i="${i}"]`).remove();
+    }
 
     loadMasterData();
 </script>
