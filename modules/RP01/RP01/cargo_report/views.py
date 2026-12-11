@@ -102,7 +102,15 @@ LIVE_CARGO_QUERY = """
 
             cd.customer_name AS consignee,
 
-            COALESCE(dp.unloading_commenced, elp.loading_commenced)::text AS discharge_commenced,
+            COALESCE(
+                dp.unloading_commenced,
+                elp.loading_commenced,
+                CASE
+                    WHEN h.doc_date IS NOT NULL
+                     AND TRIM(h.doc_date::text) ~ '^\\d{4}-\\d{2}-\\d{2}'
+                    THEN h.doc_date::timestamp + INTERVAL '6 hours'
+                END
+            )::text AS discharge_commenced,
 
             CASE
                 WHEN COALESCE(dp.unloading_commenced, elp.loading_commenced) IS NOT NULL
@@ -218,29 +226,35 @@ LIVE_CARGO_QUERY = """
               AND il.bill_id = cd.bill_id
         ) inv ON TRUE
 
-        WHERE COALESCE(dp.unloading_commenced, elp.loading_commenced) IS NOT NULL
-          AND (
-                (
-                    COALESCE(dp.unloading_commenced, elp.loading_commenced) BETWEEN
-                        (%(live_from)s::date + INTERVAL '6 hours')
-                    AND
-                        (%(live_to)s::date + INTERVAL '6 hours')
+        WHERE (
+            (
+                COALESCE(dp.unloading_commenced, elp.loading_commenced) IS NOT NULL
+                AND (
+                    (
+                        COALESCE(dp.unloading_commenced, elp.loading_commenced) BETWEEN
+                            (%(live_from)s::date + INTERVAL '6 hours')
+                        AND
+                            (%(live_to)s::date + INTERVAL '6 hours')
+                    )
+                    OR
+                    (
+                        COALESCE(dp.unloading_completed, elp.loading_completed) IS NOT NULL
+                        AND COALESCE(dp.unloading_completed, elp.loading_completed) BETWEEN
+                            (%(live_from)s::date + INTERVAL '6 hours')
+                        AND
+                            (%(live_to)s::date + INTERVAL '6 hours')
+                    )
                 )
-                OR
-                (
-                    COALESCE(dp.unloading_completed, elp.loading_completed) IS NOT NULL
-                    AND COALESCE(dp.unloading_completed, elp.loading_completed) BETWEEN
-                        (%(live_from)s::date + INTERVAL '6 hours')
-                    AND
-                        (%(live_to)s::date + INTERVAL '6 hours')
-                )
-          )
+            )
+            OR COALESCE(mbc.actual_discharge, 0) > 0
+        )
 
         GROUP BY
             h.id,
             cd.id,
             h.doc_num,
             h.mbc_name,
+            h.doc_date,
             h.operation_type,
             h.cargo_type,
             h.cargo_name,
@@ -373,14 +387,7 @@ LIVE_CARGO_QUERY = """
 
         LEFT JOIN (
             SELECT
-                LOWER(
-                    REGEXP_REPLACE(
-                        TRIM(source_display),
-                        '\\s+',
-                        ' ',
-                        'g'
-                    )
-                ) AS match_display,
+                source_id,
 
                 LOWER(TRIM(cargo_name))
                     AS match_cargo,
@@ -403,31 +410,11 @@ LIVE_CARGO_QUERY = """
               AND TO_DATE(LEFT(TRIM(entry_date), 10), 'YYYY-MM-DD') < %(live_to)s::date
 
             GROUP BY
-                LOWER(
-                    REGEXP_REPLACE(
-                        TRIM(source_display),
-                        '\\s+',
-                        ' ',
-                        'g'
-                    )
-                ),
-
+                source_id,
                 LOWER(TRIM(cargo_name))
 
         ) mv
-            ON mv.match_display =
-               LOWER(
-                   REGEXP_REPLACE(
-                       TRIM(
-                           COALESCE(vh.vcn_doc_num, '') ||
-                           ' / ' ||
-                           COALESCE(lh.vessel_name, vh.vessel_name, '')
-                       ),
-                       '\\s+',
-                       ' ',
-                       'g'
-                   )
-               )
+            ON mv.source_id = vh.id
            AND mv.match_cargo =
                LOWER(TRIM(COALESCE(vc.cargo_name, '')))
 
@@ -478,6 +465,7 @@ LIVE_CARGO_QUERY = """
                 AND
                     (%(live_to)s::date + INTERVAL '6 hours')
             )
+            OR COALESCE(mv.actual_discharge, 0) > 0
           )
 
         GROUP BY
@@ -509,6 +497,40 @@ LIVE_CARGO_QUERY = """
             inv_mv.invoice_numbers,
             inv_mv.invoice_statuses,
             vh.doc_status
+
+        UNION ALL
+
+        SELECT
+            -COALESCE(l.source_id, 0) AS id,
+            0 AS customer_detail_id,
+            COALESCE(NULLIF(MAX(TRIM(l.source_display)), ''), 'MBC-' || COALESCE(l.source_id::text, '0')) AS vessel_name,
+            'MBC' AS vessel_type,
+            'Import' AS operation_type,
+            NULL::text AS cargo_type,
+            COALESCE(NULLIF(MAX(TRIM(l.cargo_name)), ''), '-') AS cargo_name,
+            0 AS bl_qty_mt,
+            ROUND(SUM(COALESCE(l.quantity, 0)::numeric), 2) AS actual_discharge,
+            '-' AS load_port,
+            '-' AS material_po,
+            '-' AS consignee,
+            (MIN(TO_DATE(LEFT(TRIM(l.entry_date), 10), 'YYYY-MM-DD'))::timestamp + INTERVAL '6 hours')::text AS discharge_commenced,
+            (MAX(TO_DATE(LEFT(TRIM(l.entry_date), 10), 'YYYY-MM-DD'))::timestamp + INTERVAL '6 hours')::text AS discharge_completed,
+            'INDIA' AS flag,
+            '' AS invoice_number,
+            'Deleted' AS status
+        FROM lueu_lines l
+        WHERE l.source_type = 'MBC'
+          AND l.is_deleted IS NOT TRUE
+          AND l.quantity IS NOT NULL
+          AND NULLIF(TRIM(l.entry_date), '') IS NOT NULL
+          AND LEFT(TRIM(l.entry_date), 10) ~ '^\\d{4}-\\d{2}-\\d{2}$'
+          AND TO_DATE(LEFT(TRIM(l.entry_date), 10), 'YYYY-MM-DD') >= %(live_from)s::date
+          AND TO_DATE(LEFT(TRIM(l.entry_date), 10), 'YYYY-MM-DD') < %(live_to)s::date
+          AND NOT EXISTS (
+              SELECT 1 FROM mbc_header h WHERE h.id = l.source_id
+          )
+        GROUP BY l.source_id
+        HAVING ROUND(SUM(COALESCE(l.quantity, 0)::numeric), 2) > 0
 
         ORDER BY discharge_commenced DESC;
 """
@@ -758,6 +780,8 @@ def _fetch_backdated_rows(cur, from_date, to_date):
     cur.execute(sql, (start.isoformat(), end.isoformat(),
                       start.isoformat(), end.isoformat()))
     rows = [dict(r) for r in cur.fetchall()]
+    for row in rows:
+        row['merge_key'] = f"bd_{row['id']}"
     hist_to_excl = end if exclusive_end else (end + timedelta(days=1) if start == end else end)
     _attach_april_historical_discharge(cur, rows, start, min(hist_to_excl, CARGO_LIVE_FROM))
     return rows
