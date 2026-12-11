@@ -486,13 +486,11 @@ from . import jaigarh  # noqa: E402
 
 @bp.route('/api/mbc/jaigarh-feed', methods=['POST'])
 def jaigarh_feed():
-    """Called by tools/jaigarh_mbc_feed/feed.py on the Jaigarh server; no login session, API key instead."""
-    key = os.environ.get('MBC_FEED_API_KEY', '')
-    if not key:
-        return jsonify({'error': 'Jaigarh feed is not enabled on this server (MBC_FEED_API_KEY not set)'}), 503
-    import secrets
-    if not secrets.compare_digest(request.headers.get('X-API-Key', ''), key):
-        return jsonify({'error': 'Invalid API key'}), 401
+    """Called by tools/jaigarh_mbc_feed/feed.py on the Jaigarh server. No login session: a bearer
+    token generated in Admin -> API Tokens -> Jaigarh MBC Feed Keys."""
+    import sap_inbound
+    if not sap_inbound._verify_token(request.headers.get('Authorization'), scope='jaigarh_feed'):
+        return jsonify({'error': 'Invalid or revoked feed key (generate one in Admin -> API Tokens)'}), 401
     n, err = jaigarh.receive(request.get_json(silent=True))
     if err:
         return jsonify({'error': err}), 400

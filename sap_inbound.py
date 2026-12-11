@@ -43,6 +43,8 @@ def ensure_token_table():
             revoked_by VARCHAR(100)
         )
     ''')
+    # One table, several callers: a token only works for its own scope (sap / jaigarh_feed).
+    cur.execute("ALTER TABLE sap_inbound_tokens ADD COLUMN IF NOT EXISTS scope VARCHAR(30) NOT NULL DEFAULT 'sap'")
     conn.commit()
     conn.close()
 
@@ -51,11 +53,14 @@ def ensure_token_table():
 # Token CRUD (used by admin endpoints)
 # ---------------------------------------------------------------------------
 
-def list_tokens():
-    """Return all tokens, masked."""
+SCOPES = ('sap', 'jaigarh_feed')
+
+
+def list_tokens(scope='sap'):
+    """Return the scope's tokens, masked."""
     conn = get_db()
     cur = get_cursor(conn)
-    cur.execute('SELECT * FROM sap_inbound_tokens ORDER BY id DESC')
+    cur.execute('SELECT * FROM sap_inbound_tokens WHERE scope = %s ORDER BY id DESC', [scope])
     rows = [dict(r) for r in cur.fetchall()]
     conn.close()
     for r in rows:
@@ -65,18 +70,20 @@ def list_tokens():
     return rows
 
 
-def generate_token(label, created_by=None):
+def generate_token(label, created_by=None, scope='sap'):
     """Generate, store, and return the new full token. Call once per token — value is shown only here."""
     if not label or not label.strip():
         raise ValueError('Label required')
+    if scope not in SCOPES:
+        raise ValueError('Unknown token scope')
     token = secrets.token_hex(32)  # 64-char hex
     conn = get_db()
     cur = get_cursor(conn)
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     cur.execute('''INSERT INTO sap_inbound_tokens
-        (label, token, is_active, created_by, created_date)
-        VALUES (%s, %s, 1, %s, %s) RETURNING id''',
-        [label.strip(), token, created_by, now])
+        (label, token, is_active, created_by, created_date, scope)
+        VALUES (%s, %s, 1, %s, %s, %s) RETURNING id''',
+        [label.strip(), token, created_by, now, scope])
     row_id = cur.fetchone()['id']
     conn.commit()
     conn.close()
@@ -108,8 +115,8 @@ def reactivate_token(token_id):
 # Token verify + record application
 # ---------------------------------------------------------------------------
 
-def _verify_token(authorization_header):
-    """Return active token row dict on success, else None. Updates last_used."""
+def _verify_token(authorization_header, scope='sap'):
+    """Return active token row dict of this scope on success, else None. Updates last_used."""
     if not authorization_header:
         return None
     parts = authorization_header.split(None, 1)
@@ -122,8 +129,8 @@ def _verify_token(authorization_header):
     cur = get_cursor(conn)
     cur.execute('''SELECT * FROM sap_inbound_tokens
         WHERE token = %s AND COALESCE(is_active, 0) = 1
-          AND revoked_at IS NULL
-        LIMIT 1''', [raw])
+          AND revoked_at IS NULL AND scope = %s
+        LIMIT 1''', [raw, scope])
     row = cur.fetchone()
     if row:
         now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')

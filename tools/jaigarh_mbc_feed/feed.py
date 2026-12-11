@@ -85,7 +85,7 @@ def push(env, rows):
     req = urllib.request.Request(
         env["PORTMAN_URL"].rstrip("/") + "/api/mbc/jaigarh-feed",
         data=json.dumps(rows).encode(), method="POST",
-        headers={"Content-Type": "application/json", "X-API-Key": env["PORTMAN_API_KEY"]})
+        headers={"Content-Type": "application/json", "Authorization": "Bearer " + env["PORTMAN_API_KEY"]})
     try:
         with urllib.request.urlopen(req, timeout=60) as r:   # never hang the scheduled task
             return json.loads(r.read())

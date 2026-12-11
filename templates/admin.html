@@ -17,7 +17,7 @@
     <button class="tab-btn" onclick="showTab('gst')">GST Config</button>
     <button class="tab-btn" onclick="showTab('aichat')">AI Config</button>
     <button class="tab-btn" onclick="showTab('sap')">SAP Config</button>
-    <button class="tab-btn" onclick="showTab('saptokens')">SAP Tokens</button>
+    <button class="tab-btn" onclick="showTab('saptokens')">API Tokens</button>
     <button class="tab-btn" onclick="showTab('sapplay')">SAP Playground</button>
     <button class="tab-btn" onclick="showTab('banks')">Bank Accounts</button>
     <button class="tab-btn" onclick="showTab('mail')">Mail</button>
@@ -382,6 +382,24 @@
             <button class="btn" onclick="loadSapTokens()" style="background:#3498db;color:#fff;">Refresh</button>
         </div>
         <table class="admin-table" id="sapTokensTable">
+            <thead>
+                <tr>
+                    <th>Label</th><th>Token</th><th>Active</th>
+                    <th>Last Used</th><th>Last IP</th>
+                    <th>Created By / Date</th><th>Revoked</th><th>Actions</th>
+                </tr>
+            </thead>
+            <tbody></tbody>
+        </table>
+    </div>
+    <div class="admin-section">
+        <h3>Jaigarh MBC Feed Keys</h3>
+        <p style="font-size:12px;color:#666;margin:0 0 8px;">Key for the feed client on the Jaigarh server (tools/jaigarh_mbc_feed). Put it in that server's .env as PORTMAN_API_KEY. It works only for the MBC feed, not for SAP.</p>
+        <div class="toolbar">
+            <button class="btn btn-add" onclick="generateSapToken('jaigarh_feed')">+ Generate Key</button>
+            <button class="btn" onclick="loadSapTokens('jaigarh_feed')" style="background:#3498db;color:#fff;">Refresh</button>
+        </div>
+        <table class="admin-table" id="jaigarhTokensTable">
             <thead>
                 <tr>
                     <th>Label</th><th>Token</th><th>Active</th>
@@ -1132,7 +1150,7 @@ function showTab(tab) {
     if (tab === 'config') loadAllConfigs();
     if (tab === 'mail') { loadSmtpConfig(); loadMailQueue(); }
     if (tab === 'logs') { loadLogs(); loadNginxConfig(); }
-    if (tab === 'saptokens') loadSapTokens();
+    if (tab === 'saptokens') { loadSapTokens(); loadSapTokens('jaigarh_feed'); }
     if (tab === 'sapplay') { spgLoadSample(); }
     if (tab === 'uninvoice') loadUninvoiceList();
     if (tab === 'billremove') loadBillRemoveList();
@@ -2398,10 +2416,12 @@ async function saveNginxConfig() {
 }
 
 // ===== SAP Inbound Tokens =====
-async function loadSapTokens() {
-    const res = await fetch('/admin/api/sap-tokens');
+// scope 'sap' (SAP callback) or 'jaigarh_feed' (MBC feed from the Jaigarh server); each has its own table
+const TOKEN_TABLES = {sap: '#sapTokensTable', jaigarh_feed: '#jaigarhTokensTable'};
+async function loadSapTokens(scope = 'sap') {
+    const res = await fetch('/admin/api/sap-tokens?scope=' + scope);
     const rows = await res.json();
-    const tbody = document.querySelector('#sapTokensTable tbody');
+    const tbody = document.querySelector(TOKEN_TABLES[scope] + ' tbody');
     if (!Array.isArray(rows) || !rows.length) {
         tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:#999;">No tokens yet. Click "+ Generate Token" to create one.</td></tr>';
         return;
@@ -2419,20 +2439,20 @@ async function loadSapTokens() {
             <td style="font-size:11px;">${escAdm(r.created_by || '—')}<br><small>${escAdm(String(r.created_date || '').slice(0,16))}</small></td>
             <td style="font-size:11px;">${r.revoked_at ? `${escAdm(r.revoked_by || '')}<br><small>${escAdm(String(r.revoked_at).slice(0,16))}</small>` : '—'}</td>
             <td>${active
-                ? `<button class="btn" style="background:#e74c3c;color:#fff;padding:2px 8px;font-size:10px;" onclick="revokeSapToken(${r.id})">Revoke</button>`
-                : `<button class="btn" style="background:#27ae60;color:#fff;padding:2px 8px;font-size:10px;" onclick="reactivateSapToken(${r.id})">Reactivate</button>`}
+                ? `<button class="btn" style="background:#e74c3c;color:#fff;padding:2px 8px;font-size:10px;" onclick="revokeSapToken(${r.id}, '${scope}')">Revoke</button>`
+                : `<button class="btn" style="background:#27ae60;color:#fff;padding:2px 8px;font-size:10px;" onclick="reactivateSapToken(${r.id}, '${scope}')">Reactivate</button>`}
             </td>
         `;
         tbody.appendChild(tr);
     });
 }
 
-async function generateSapToken() {
-    const label = prompt('Token label (e.g. "SAP Prod"):');
+async function generateSapToken(scope = 'sap') {
+    const label = prompt(scope === 'sap' ? 'Token label (e.g. "SAP Prod"):' : 'Key label (e.g. "Jaigarh server"):');
     if (!label) return;
     const res = await fetch('/admin/api/sap-tokens/generate', {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({label})
+        body: JSON.stringify({label, scope})
     });
     const d = await res.json();
     if (!d.success) { alert(d.error || 'Failed'); return; }
@@ -2441,24 +2461,24 @@ async function generateSapToken() {
         `Token generated for "${d.label}".\n\nCopy the token NOW — it will not be shown again:\n\n${d.token}\n\n(Click OK to close)`,
         d.token
     );
-    loadSapTokens();
+    loadSapTokens(scope);
 }
 
-async function revokeSapToken(id) {
+async function revokeSapToken(id, scope = 'sap') {
     if (!confirm('Revoke this token? Calls using it will be rejected.')) return;
     await fetch('/admin/api/sap-tokens/revoke', {
         method:'POST', headers:{'Content-Type':'application/json'},
         body: JSON.stringify({id})
     });
-    loadSapTokens();
+    loadSapTokens(scope);
 }
 
-async function reactivateSapToken(id) {
+async function reactivateSapToken(id, scope = 'sap') {
     await fetch('/admin/api/sap-tokens/reactivate', {
         method:'POST', headers:{'Content-Type':'application/json'},
         body: JSON.stringify({id})
     });
-    loadSapTokens();
+    loadSapTokens(scope);
 }
 
 function escAdm(s) {

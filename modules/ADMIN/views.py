@@ -859,7 +859,10 @@ import sap_inbound  # noqa: E402
 @bp.route('/api/sap-tokens')
 @admin_required
 def list_sap_tokens():
-    return jsonify(sap_inbound.list_tokens())
+    scope = request.args.get('scope', 'sap')
+    if scope not in sap_inbound.SCOPES:
+        return jsonify({'error': 'Unknown token scope'}), 400
+    return jsonify(sap_inbound.list_tokens(scope))
 
 
 @bp.route('/api/sap-tokens/generate', methods=['POST'])
@@ -870,7 +873,8 @@ def generate_sap_token():
     if not label:
         return jsonify({'error': 'Label required'}), 400
     try:
-        result = sap_inbound.generate_token(label, created_by=session.get('username'))
+        result = sap_inbound.generate_token(label, created_by=session.get('username'),
+                                            scope=data.get('scope') or 'sap')
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
     return jsonify({'success': True, **result})
