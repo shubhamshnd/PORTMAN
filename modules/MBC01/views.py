@@ -511,8 +511,9 @@ def jaigarh_import():
     if not get_perms().get('can_add'):
         return jsonify({'error': 'No permission to add'}), 403
     d = request.json or {}
-    res, err = jaigarh.import_vcn(d.get('vcn_num'), d.get('mbc_name'), d.get('customer_name'),
-                                  d.get('cargo_map'), session.get('username') or 'admin', session.get('user_id'))
+    res, err = jaigarh.import_vcn(d.get('vcn_num'), d.get('mbc_name'), d.get('picks'),
+                                  session.get('username') or 'admin', session.get('user_id'),
+                                  dry_run=bool(d.get('dry_run')))
     if err:
         return jsonify({'error': err}), 400
     return jsonify(res)

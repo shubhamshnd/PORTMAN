@@ -463,7 +463,7 @@
             <button class="detail-modal-close" onclick="document.getElementById('jaigarhModal').classList.remove('active')">Close</button>
         </div>
         <div class="detail-modal-body">
-            <p style="font-size:12px;margin:0 0 10px;color:#718096;">Voyages loaded at Jaigarh in the last 30 days that are not in MBC01 yet. Check the names, then Import creates a Draft MBC with the load-port times and one customer line per cargo. Names you confirm are remembered for next time.</p>
+            <p style="font-size:12px;margin:0 0 10px;color:#718096;">Voyages loaded at Jaigarh in the last 30 days that are not in MBC01 yet. Review a voyage to pick the MBC, cargo and customer from Portbird's masters (the closest match is filled in), preview the MBC01 document, then import it as a Draft. Names you confirm are remembered for next time.</p>
             <div id="jaigarhList">Loading…</div>
         </div>
     </div>
@@ -2342,10 +2342,17 @@ if (type === 'cleaning') {
     // ── End saved filters ──────────────────────────────────────────────────────
 
     // ── Import from Jaigarh ────────────────────────────────────────────────────
+    // Portbird masters are the truth: MBC, cargo and customer are picked from them (closest match
+    // prefilled); times and quantities come from Jaigarh. Import is only possible after a preview,
+    // and the preview is the server building the real document and rolling it back.
     let jaigarhData = null;
     const jEsc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-    const jDt = s => s ? s.replace('T', ' ').slice(5) : '-';
-    const jSel = (cls, list, pick) => `<select class="${cls}" style="max-width:220px;font-size:12px;"><option value="">— pick —</option>` +
+    const jDt = s => s ? s.replace('T', ' ') : '';
+    const jQty = n => Number(n || 0).toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    const J_HOW = {remembered: ['#276749', 'remembered'], exact: ['#276749', 'exact match'],
+                   close: ['#2b6cb0', 'close match'], guess: ['#c05621', 'best guess — check'], '': ['#c53030', 'pick one']};
+    const jBadge = how => { const [c, t] = J_HOW[how] || J_HOW['']; return `<span class="j-how" style="color:${c};font-size:11px;font-weight:600;">${t}</span>`; };
+    const jSel = (cls, list, pick, attrs = '') => `<select class="${cls}" ${attrs} onchange="jaigarhChanged(this)" style="max-width:260px;font-size:12px;"><option value="">— pick from Portbird master —</option>` +
         list.map(x => `<option${x === pick ? ' selected' : ''}>${jEsc(x)}</option>`).join('') + '</select>';
 
     async function openJaigarhModal() {
@@ -2358,39 +2365,96 @@ if (type === 'cleaning') {
         const v = jaigarhData.voyages;
         if (!v.length) { box.innerHTML = '<p>Nothing waiting. Voyages appear here after the Jaigarh feed sends them.</p>'; return; }
         box.innerHTML = `<table style="width:100%;border-collapse:collapse;font-size:12px;">
-            <tr style="background:#edf2f7;text-align:left;"><th style="padding:6px;">Voyage (Jaigarh)</th><th>Times at Jaigarh</th><th>Cargo → PORTMAN cargo</th><th>MBC / Customer</th><th></th></tr>` +
-            v.map((x, i) => `<tr data-i="${i}" style="border-top:1px solid #e2e8f0;vertical-align:top;">
-              <td style="padding:6px;"><b>${jEsc(x.vessel)}</b><br>${jEsc(x.vcn_num)}<br><span style="color:#718096;">${jEsc(x.agent || '')}</span>
-                ${x.completed ? '' : '<br><span style="color:#c05621;">loading not completed</span>'}
+            <tr style="background:#edf2f7;text-align:left;"><th style="padding:6px;">Vessel (Jaigarh)</th><th>Portbird MBC</th><th>Cargo</th><th>Sailed Jaigarh</th><th></th></tr>` +
+            v.map((x, i) => `<tr id="jrow-${i}" style="border-top:1px solid #e2e8f0;vertical-align:top;">
+              <td style="padding:6px;"><b>${jEsc(x.vessel)}</b><br><span style="color:#718096;">${jEsc(x.vcn_num)}</span>
                 ${x.possible_duplicates.length ? `<br><span style="color:#c53030;">Already entered? ${x.possible_duplicates.map(jEsc).join(', ')}</span>` : ''}</td>
-              <td style="padding:6px;white-space:nowrap;">ETA ${jDt(x.eta)}<br>Arrived ${jDt(x.ata)}<br>Sailed ${jDt(x.atd)}</td>
-              <td style="padding:6px;">${x.cargos.map(c => `<div style="margin-bottom:4px;">${jEsc(c.source)} <b>${c.qty.toFixed(2)}</b><br>` +
-                    jSel('j-cargo', jaigarhData.cargos, c.suggest).replace('<select', `<select data-src="${jEsc(c.source)}"`) + '</div>').join('')}
-                  Total <b>${x.total_qty.toFixed(2)}</b> MT</td>
-              <td style="padding:6px;">${jSel('j-mbc', jaigarhData.mbcs, x.suggest_mbc)}<br><span style="color:#718096;">${jEsc(x.vessel)}</span><br>
-                  ${jSel('j-cust', jaigarhData.customers, x.suggest_customer)}<br><span style="color:#718096;">${jEsc(x.customer_src)}</span></td>
-              <td style="padding:6px;white-space:nowrap;"><button class="btn btn-add" onclick="importJaigarh(${i}, this)">Import</button><br>
-                  <button class="btn" style="margin-top:4px;font-size:11px;" onclick="dismissJaigarh(${i})" title="Not ours, or already entered by hand">Dismiss</button></td>
-            </tr>`).join('') + '</table>';
+              <td style="padding:6px;">${jEsc(x.mbc.value) || '<i>—</i>'}<br>${jBadge(x.mbc.how)}</td>
+              <td style="padding:6px;">${x.lines.map(l => `${jEsc(l.source)} <b>${jQty(l.qty)}</b>`).join('<br>')}</td>
+              <td style="padding:6px;white-space:nowrap;">${jDt(x.atd) || '<span style="color:#c05621;">not sailed</span>'}</td>
+              <td style="padding:6px;white-space:nowrap;"><button class="btn btn-add" onclick="reviewJaigarh(${i})">Review</button>
+                  <button class="btn" style="font-size:11px;" onclick="dismissJaigarh(${i})" title="Not ours, or already entered by hand">Dismiss</button></td>
+            </tr><tr id="jrev-${i}" style="display:none;"><td colspan="5" style="padding:0 6px 12px;"></td></tr>`).join('') + '</table>';
+    }
+
+    function reviewJaigarh(i) {
+        const x = jaigarhData.voyages[i], d = jaigarhData;
+        const row = document.getElementById(`jrev-${i}`);
+        if (row.style.display !== 'none') { row.style.display = 'none'; return; }
+        row.style.display = '';
+        row.firstElementChild.innerHTML = `<div style="border:1px solid #cbd5e0;border-radius:6px;padding:10px;background:#f7fafc;">
+            <div style="margin-bottom:8px;"><b>MBC</b> &nbsp;${jSel('j-mbc', d.mbcs, x.mbc.value)} ${jBadge(x.mbc.how)}
+                <span style="color:#718096;"> Jaigarh: ${jEsc(x.vessel)}</span></div>
+            <table style="width:100%;border-collapse:collapse;font-size:12px;">
+              <tr style="text-align:left;color:#4a5568;"><th>Jaigarh cargo / customer</th><th>Qty (MT)</th><th>Portbird cargo</th><th>Portbird customer</th></tr>
+              ${x.lines.map(l => `<tr data-src="${jEsc(l.source)}" style="border-top:1px solid #e2e8f0;">
+                <td style="padding:4px;">${jEsc(l.source)}<br><span style="color:#718096;">${jEsc(l.customer_src)}</span></td>
+                <td style="padding:4px;">${jQty(l.qty)}</td>
+                <td style="padding:4px;">${jSel('j-cargo', d.cargos, l.cargo.value)}<br>${jBadge(l.cargo.how)}</td>
+                <td style="padding:4px;">${jSel('j-cust', d.customers, l.customer.value)}<br>${jBadge(l.customer.how)}</td></tr>`).join('')}
+            </table>
+            <div style="margin-top:8px;"><button class="btn" style="background:#3182ce;color:white;border:none;" onclick="previewJaigarh(${i})">Preview MBC</button>
+                <button class="btn btn-add j-import" disabled onclick="importJaigarh(${i}, this)">Import as Draft MBC</button></div>
+            <div class="j-preview" style="margin-top:8px;"></div></div>`;
+    }
+
+    function jaigarhChanged(sel) {      // a pick changed: the shown preview no longer applies
+        const box = sel.closest('td[colspan]');
+        const badge = sel.parentElement.querySelector('.j-how');
+        if (badge) badge.outerHTML = jBadge(sel.value ? 'close' : '').replace('close match', 'your pick');
+        box.querySelector('.j-preview').innerHTML = '';
+        box.querySelector('.j-import').disabled = true;
+    }
+
+    function jaigarhBody(i, dry_run) {
+        const box = document.getElementById(`jrev-${i}`).firstElementChild;
+        const picks = {};
+        box.querySelectorAll('tr[data-src]').forEach(tr => {
+            picks[tr.dataset.src] = {cargo: tr.querySelector('.j-cargo').value, customer: tr.querySelector('.j-cust').value};
+        });
+        return {vcn_num: jaigarhData.voyages[i].vcn_num, mbc_name: box.querySelector('.j-mbc').value, picks, dry_run};
+    }
+
+    async function jaigarhPost(body) {
+        const res = await fetch('/api/module/MBC01/jaigarh/import', {method: 'POST',
+            headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+        const out = await res.json();
+        if (!res.ok) { alert(out.error || 'Failed.'); return null; }
+        return out;
+    }
+
+    async function previewJaigarh(i) {
+        const doc = await jaigarhPost(jaigarhBody(i, true));
+        if (!doc) return;
+        const h = doc.header, lp = doc.load_port, box = document.getElementById(`jrev-${i}`).firstElementChild;
+        const kv = (k, v, src) => `<tr><td style="padding:2px 8px 2px 0;color:#4a5568;">${k}</td><td><b>${jEsc(v) || '<span style="color:#a0aec0;">— fill in later —</span>'}</b>${src ? ` <span style="color:#a0aec0;font-size:11px;">(${src})</span>` : ''}</td></tr>`;
+        box.querySelector('.j-preview').innerHTML = `<div style="border:2px solid #3182ce;border-radius:6px;padding:10px;background:white;">
+            <div style="font-weight:700;margin-bottom:6px;">This MBC01 document will be created (Draft)</div>
+            <div style="display:flex;gap:24px;flex-wrap:wrap;">
+              <table style="font-size:12px;">${kv('Doc Num', h.doc_num + ' (assigned on import)')}${kv('Doc Series', h.doc_series)}${kv('Doc Date', h.doc_date)}
+                ${kv('Operation', h.operation_type)}${kv('MBC Name', h.mbc_name, 'Portbird master')}${kv('Load Port', h.load_port)}
+                ${kv('Cargo Type / Name', h.cargo_type + ' / ' + h.cargo_name, 'largest cargo')}${kv('BL Quantity', jQty(h.bl_quantity) + ' ' + (h.quantity_uom || ''), 'Jaigarh, all cargo')}</table>
+              <table style="font-size:12px;"><tr><td colspan="2" style="font-weight:600;">Load port times</td></tr>
+                ${kv('ETA', jDt(lp.eta), 'Jaigarh')}${kv('Arrived', jDt(lp.arrived_load_port), 'Jaigarh ATA')}
+                ${kv('Alongside', '')}${kv('Loading commenced', '')}${kv('Loading completed', '')}${kv('Cast off', jDt(lp.cast_off_load_port), 'Jaigarh ATD')}</table>
+            </div>
+            <table style="width:100%;font-size:12px;border-collapse:collapse;margin-top:8px;">
+              <tr style="text-align:left;background:#edf2f7;"><th style="padding:4px;">Customer</th><th>Cargo</th><th>Quantity</th><th>BCG No.</th><th>Material PO</th></tr>
+              ${doc.lines.map(l => `<tr style="border-top:1px solid #e2e8f0;"><td style="padding:4px;">${jEsc(l.customer)}</td><td>${jEsc(l.cargo)}</td><td>${jQty(l.qty)}</td>
+                <td style="color:#a0aec0;">fill in later</td><td style="color:#a0aec0;">fill in later</td></tr>`).join('')}
+            </table>
+            <div style="font-size:11px;color:#718096;margin-top:6px;">Before approval you still add BCG No., Material PO, the proof of quantity and the loading times.</div></div>`;
+        box.querySelector('.j-import').disabled = false;
     }
 
     async function importJaigarh(i, btn) {
         const x = jaigarhData.voyages[i];
-        const tr = document.querySelector(`#jaigarhList tr[data-i="${i}"]`);
-        const cargo_map = {};
-        tr.querySelectorAll('select.j-cargo').forEach(s => { cargo_map[s.dataset.src] = s.value; });
-        const body = {vcn_num: x.vcn_num, mbc_name: tr.querySelector('select.j-mbc').value,
-                      customer_name: tr.querySelector('select.j-cust').value, cargo_map};
-        if (!body.mbc_name || !body.customer_name || Object.values(cargo_map).some(v => !v)) {
-            alert('Pick the MBC, the customer and a PORTMAN cargo for every Jaigarh cargo first.'); return;
-        }
-        if (x.possible_duplicates.length && !confirm(`${body.mbc_name} may already be entered (${x.possible_duplicates.join(', ')}). Import anyway?`)) return;
+        if (x.possible_duplicates.length && !confirm(`This voyage may already be entered (${x.possible_duplicates.join(', ')}). Import anyway?`)) return;
         btn.disabled = true;
-        const res = await fetch('/api/module/MBC01/jaigarh/import', {method: 'POST',
-            headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
-        const out = await res.json();
-        if (!res.ok) { btn.disabled = false; alert(out.error || 'Import failed.'); return; }
-        tr.innerHTML = `<td colspan="5" style="padding:6px;color:#276749;">✓ ${jEsc(x.vessel)} imported as <b>${jEsc(out.doc_num)}</b>. Add BCG no., Material PO and the loading times in its details.</td>`;
+        const doc = await jaigarhPost(jaigarhBody(i, false));
+        if (!doc) { btn.disabled = false; return; }
+        document.getElementById(`jrev-${i}`).remove();
+        document.getElementById(`jrow-${i}`).innerHTML = `<td colspan="5" style="padding:6px;color:#276749;">✓ ${jEsc(x.vessel)} imported as <b>${jEsc(doc.header.doc_num)}</b> (Draft). Add BCG No., Material PO, proof and loading times in its details.</td>`;
         table.replaceData();
     }
 
@@ -2399,7 +2463,8 @@ if (type === 'cleaning') {
         if (!confirm(`Hide ${x.vessel} (${x.vcn_num}) from this list?`)) return;
         await fetch('/api/module/MBC01/jaigarh/dismiss', {method: 'POST',
             headers: {'Content-Type': 'application/json'}, body: JSON.stringify({vcn_num: x.vcn_num})});
-        document.querySelector(`#jaigarhList tr[data-i="${i}"]`).remove();
+        document.getElementById(`jrow-${i}`).remove();
+        document.getElementById(`jrev-${i}`)?.remove();
     }
 
     loadMasterData();

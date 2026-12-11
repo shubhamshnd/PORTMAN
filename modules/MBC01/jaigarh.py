@@ -1,16 +1,20 @@
 """MBC loadings pushed from the Jaigarh port system (see tools/jaigarh_mbc_feed/).
 
-receive()   - the Jaigarh-side client POSTs its query rows; staged in mbc_jaigarh_feed
-pending()   - voyages not yet imported/dismissed, grouped by VCN, with suggested PORTMAN names
-import_vcn()- one click: MBC01 header + load-port line + one customer line per cargo, in one transaction
-dismiss()   - hide a voyage that is not ours (or was already entered by hand)
+receive()    - the Jaigarh-side client POSTs its query rows; staged in mbc_jaigarh_feed
+pending()    - voyages not yet imported/dismissed, grouped by VCN, with suggested Portbird names
+import_vcn() - MBC01 header + load-port line + one customer line per cargo, in one transaction;
+               dry_run=True builds the very same document and rolls it back (the preview)
+dismiss()    - hide a voyage that is not ours (or was already entered by hand)
 
-Jaigarh names differ from our masters ("MV VASAVADATTA" vs "MBC VASAVDATTA", "MOATIZE LOW VOL HARD
-COKING COAL" vs "Moatize Coal"), so every name the user confirms on import is remembered in
-mbc_jaigarh_name_map and suggested next time.
+Portbird is the source of truth for masters: MBC name, cargo and customer are always picked from
+mbc_master / vessel_cargo / vessel_customers, never created from Jaigarh text. Times and quantities
+come from Jaigarh as they are. Jaigarh names differ ("MV VASAVADATTA" vs "MBC VASAVDATTA",
+"LAKE VERMONT PULVERIZED COAL INJECTION" vs "LV PCI Coal"), so the closest master entry is suggested
+and every name the user confirms is remembered in mbc_jaigarh_name_map for next time.
 """
 import difflib
 import json
+import math
 import re
 from datetime import datetime, timedelta
 
@@ -21,6 +25,13 @@ LOAD_PORT = 'JSW JAIGAD'
 MAX_ROWS = 5000
 
 
+class _Preview(Exception):
+    """Raised inside import_vcn on a dry run so the transaction rolls back."""
+
+
+# ----------------------------------------------------------------------------
+# Name matching
+# ----------------------------------------------------------------------------
 def _norm(name):
     """'MV JSW DEVGAD' / 'MBC KUMAR' / 'M.V. Kumar' -> comparable key."""
     s = re.sub(r'[^A-Z0-9 ]', ' ', (name or '').upper())
@@ -28,21 +39,62 @@ def _norm(name):
     return re.sub(r'^(M V|MV|MBC)\s+', '', s)
 
 
-def _suggest(kind, source, choices, name_map, cutoff):
-    """Remembered mapping first, then same name after normalising, then the closest spelling."""
-    if not source:
-        return ''
-    if (kind, source) in name_map and name_map[(kind, source)] in choices:
-        return name_map[(kind, source)]
-    by_key = {_norm(c): c for c in choices}
-    key = _norm(source)
-    if key in by_key:
-        return by_key[key]
-    # ponytail: difflib spelling match; the user confirms it on import and it is remembered
-    hit = difflib.get_close_matches(key, list(by_key), n=1, cutoff=cutoff)
-    return by_key[hit[0]] if hit else ''
+def _src_tokens(name):
+    """Words plus initials of 2-3 word runs, so 'LAKE VERMONT PULVERIZED COAL INJECTION' also
+    yields LV and PCI."""
+    words = _norm(name).split()
+    toks = set(words)
+    for n in (2, 3):
+        for i in range(len(words) - n + 1):
+            toks.add(''.join(w[0] for w in words[i:i + n]))
+    return toks
 
 
+def _score(src_toks, src_key, cand_words, idf, cand_key):
+    """0..1: share of the candidate's (rarity-weighted) words found in the source, or the plain
+    spelling similarity when that is higher (VASAVADATTA / VASAVDATTA)."""
+    total = sum(idf[w] for w in cand_words) or 1
+    hit = sum(idf[w] for w in cand_words
+              if w in src_toks or difflib.get_close_matches(w, src_toks, n=1, cutoff=0.85))
+    return max(hit / total, difflib.SequenceMatcher(None, src_key, cand_key).ratio())
+
+
+class _Matcher:
+    """Closest master entry for a Jaigarh name. how = remembered | exact | close | guess | ''."""
+
+    def __init__(self, kind, choices, name_map):
+        self.kind, self.name_map = kind, name_map
+        self.choices = sorted(set(choices))
+        self.words = {c: set(_norm(c).split()) for c in self.choices}
+        df = {}
+        for ws in self.words.values():
+            for w in ws:
+                df[w] = df.get(w, 0) + 1
+        n = len(self.choices)
+        # common words (COAL, FINES, JSW) count for less than distinctive ones (MOATIZE, PCI)
+        self.idf = {w: math.log((n + 1) / (k + 1)) + 1 for w, k in df.items()}
+
+    def __call__(self, source):
+        if not source:
+            return {'value': '', 'how': ''}
+        known = self.name_map.get((self.kind, source))
+        if known in self.words:
+            return {'value': known, 'how': 'remembered'}
+        key, toks = _norm(source), _src_tokens(source)
+        scored = sorted(((_score(toks, key, ws, self.idf, _norm(c)), c) for c, ws in self.words.items()),
+                        reverse=True)
+        if not scored:
+            return {'value': '', 'how': ''}
+        best, top = scored[0]
+        if _norm(top) == key:
+            return {'value': top, 'how': 'exact'}
+        # ponytail: fixed cut-offs; tune them here if suggestions run too eager or too shy
+        if best < 0.45 or (len(scored) > 1 and best - scored[1][0] < 0.05):
+            return {'value': '', 'how': ''}          # nothing close, or a tie: let the user pick
+        return {'value': top, 'how': 'close' if best >= 0.8 else 'guess'}
+
+
+# ----------------------------------------------------------------------------
 def _ts(v):
     """'2026-12-11 06:35:00.000' -> '2026-12-11T06:35' (the format MBC01 stores), else None."""
     m = re.match(r'^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})', str(v or ''))
@@ -104,6 +156,9 @@ def pending():
     cur = get_cursor(conn)
     try:
         mbcs, customers, cargo_types, name_map = _masters(cur)
+        match_mbc = _Matcher('mbc', mbcs, name_map)
+        match_cust = _Matcher('customer', customers, name_map)
+        match_cargo = _Matcher('cargo', list(cargo_types), name_map)
         cur.execute('''SELECT vcn_num, cargo, row_data, received_at FROM mbc_jaigarh_feed
                        WHERE mbc_id IS NULL AND dismissed_at IS NULL
                        ORDER BY vcn_num, cargo''')
@@ -114,46 +169,48 @@ def pending():
         out = []
         for vcn, rs in groups.items():
             d = rs[0]['row_data']
-            mbc = _suggest('mbc', d.get('VSL_NAME'), mbcs, name_map, 0.8)
+            mbc = match_mbc(d.get('VSL_NAME'))
             when = _ts(d.get('ATD')) or _ts(d.get('LastLoad')) or _ts(d.get('ATA'))
             dupes = []
-            if mbc and when:   # an MBC entered by hand for the same voyage
+            if mbc['value'] and when:   # an MBC entered by hand for the same voyage
                 day = datetime.strptime(when[:10], '%Y-%m-%d')
                 cur.execute('''SELECT doc_num FROM mbc_header WHERE mbc_name = %s
                                AND doc_date BETWEEN %s AND %s ORDER BY id DESC''',
-                            [mbc, (day - timedelta(days=2)).strftime('%Y-%m-%d'),
+                            [mbc['value'], (day - timedelta(days=2)).strftime('%Y-%m-%d'),
                              (day + timedelta(days=3)).strftime('%Y-%m-%d')])
                 dupes = [x['doc_num'] for x in cur.fetchall()]
-            cargos = [{
+            lines = [{
                 'source': r['cargo'],
                 'qty': _num(r['row_data'].get('LoadedMT')),
-                'suggest': _suggest('cargo', r['cargo'], list(cargo_types), name_map, 0.75),
+                'customer_src': r['row_data'].get('Customer'),
+                'cargo': match_cargo(r['cargo']),
+                'customer': match_cust(r['row_data'].get('Customer')),
             } for r in rs]
             out.append({
                 'vcn_num': vcn,
                 'vessel': d.get('VSL_NAME'),
-                'customer_src': d.get('Customer'),
                 'eta': _ts(d.get('ETA')), 'ata': _ts(d.get('ATA')), 'atd': _ts(d.get('ATD')),
-                'first_load': _ts(d.get('FirstLoad')), 'last_load': _ts(d.get('LastLoad')),
                 'berth': d.get('TENTIVE_BRTH_NAME'), 'agent': d.get('SHPNG_AGT_NAME'),
-                'tally_qty': _num(d.get('TallyLoadedQty')),
+                'voy_status': d.get('VoyStatus'),
                 'completed': (d.get('VSL_OPR_CMPLTD_FLG') or '').upper() == 'Y',
-                'total_qty': sum(c['qty'] for c in cargos),
-                'cargos': cargos,
-                'suggest_mbc': mbc,
-                'suggest_customer': _suggest('customer', d.get('Customer'), customers, name_map, 0.6),
+                'total_qty': sum(x['qty'] for x in lines),
+                'lines': lines,
+                'mbc': mbc,
                 'possible_duplicates': dupes,
                 'received_at': max(r['received_at'] for r in rs).strftime('%d-%m-%Y %H:%M'),
             })
-        out.sort(key=lambda v: v['atd'] or v['last_load'] or '', reverse=True)
+        out.sort(key=lambda v: v['atd'] or v['ata'] or '', reverse=True)
         return {'voyages': out, 'mbcs': sorted(mbcs), 'customers': sorted(customers),
                 'cargos': sorted(cargo_types)}
     finally:
         conn.close()
 
 
-def import_vcn(vcn, mbc_name, customer, cargo_map, username, user_id=None):
-    """Create one Draft MBC from a staged voyage. Returns (result, error)."""
+def import_vcn(vcn, mbc_name, picks, username, user_id=None, dry_run=False):
+    """Create one Draft MBC from a staged voyage; with dry_run, build it and roll it back.
+
+    picks: {jaigarh cargo name: {'cargo': portbird cargo, 'customer': portbird customer}}.
+    Returns (document, error). document is what MBC01 now holds (or would hold)."""
     conn = get_db()
     cur = get_cursor(conn)
     try:
@@ -166,43 +223,54 @@ def import_vcn(vcn, mbc_name, customer, cargo_map, username, user_id=None):
             return None, f'Voyage {vcn} is not waiting for import (already imported or dismissed).'
         mbcs, customers, cargo_types, _ = _masters(cur)
         if mbc_name not in mbcs:
-            return None, f'MBC name "{mbc_name}" is not in the MBC master.'
-        if customer not in customers:
-            return None, f'Customer "{customer}" is not in the customer master.'
+            return None, f'Pick an MBC from the MBC master ("{mbc_name or ""}" is not in it).'
         lines = []
         for r in rows:
-            target = (cargo_map or {}).get(r['cargo'])
-            if target not in cargo_types:
-                return None, f'Pick a PORTMAN cargo for "{r["cargo"]}".'
-            lines.append((r['cargo'], target, _num(r['row_data'].get('LoadedMT'))))
+            p = (picks or {}).get(r['cargo']) or {}
+            if p.get('cargo') not in cargo_types:
+                return None, f'Pick a cargo from the cargo master for "{r["cargo"]}".'
+            if p.get('customer') not in customers:
+                return None, f'Pick a customer from the customer master for "{r["cargo"]}".'
+            lines.append({'source': r['cargo'], 'customer_src': r['row_data'].get('Customer'),
+                          'cargo': p['cargo'], 'customer': p['customer'],
+                          'qty': _num(r['row_data'].get('LoadedMT'))})
         d = rows[0]['row_data']
 
         cur.execute('SELECT name FROM mbc_doc_series WHERE is_default = TRUE LIMIT 1')
         ds = cur.fetchone()
         cur.execute('SELECT name FROM quantity_uom WHERE is_default = TRUE LIMIT 1')
         uom = cur.fetchone()
-        main = max(lines, key=lambda x: x[2])          # header shows the biggest cargo
-        today = datetime.now().strftime('%Y-%m-%d')
+        main = max(lines, key=lambda x: x['qty'])       # header shows the biggest cargo
         doc_series = ds['name'] if ds else ''
-        doc_num = model.get_next_doc_num(doc_series)
-        cur.execute('''INSERT INTO mbc_header
-                       (doc_num, doc_series, doc_date, mbc_name, operation_type, cargo_type, cargo_name,
-                        bl_quantity, quantity_uom, doc_status, created_by, created_date, load_port)
-                       VALUES (%s, %s, %s, %s, 'Import', %s, %s, %s, %s, 'Draft', %s, %s, %s) RETURNING id''',
-                    [doc_num, doc_series, today, mbc_name, cargo_types[main[1]], main[1],
-                     sum(x[2] for x in lines), uom['name'] if uom else None, username, today, LOAD_PORT])
+        header = {
+            'doc_num': model.get_next_doc_num(doc_series), 'doc_series': doc_series,
+            'doc_date': datetime.now().strftime('%Y-%m-%d'), 'mbc_name': mbc_name,
+            'operation_type': 'Import', 'cargo_type': cargo_types[main['cargo']], 'cargo_name': main['cargo'],
+            'bl_quantity': sum(x['qty'] for x in lines), 'quantity_uom': uom['name'] if uom else None,
+            'doc_status': 'Draft', 'created_by': username, 'load_port': LOAD_PORT,
+        }
+        cur.execute(f'''INSERT INTO mbc_header ({', '.join(header)}, created_date)
+                        VALUES ({', '.join(['%s'] * len(header))}, %s) RETURNING id''',
+                    list(header.values()) + [header['doc_date']])
         mbc_id = cur.fetchone()['id']
         model.ensure_mbct(cur, mbc_id, {'user_id': user_id, 'username': username})
         # ponytail: Jaigarh's stockyard log times are not berth loading times (they fall after ATD),
         # so loading commenced/completed and alongside stay for the user to fill.
+        load_port = {'eta': _ts(d.get('ETA')), 'arrived_load_port': _ts(d.get('ATA')),
+                     'cast_off_load_port': _ts(d.get('ATD'))}
         cur.execute('''INSERT INTO mbc_load_port_lines (mbc_id, eta, arrived_load_port, cast_off_load_port)
-                       VALUES (%s, %s, %s, %s)''',
-                    [mbc_id, _ts(d.get('ETA')), _ts(d.get('ATA')), _ts(d.get('ATD'))])
-        for src, target, qty in lines:
+                       VALUES (%s, %s, %s, %s)''', [mbc_id] + list(load_port.values()))
+        for x in lines:
             cur.execute('''INSERT INTO mbc_customer_details (mbc_id, customer_name, cargo_name, quantity)
-                           VALUES (%s, %s, %s, %s)''', [mbc_id, customer, target, qty])
-        remember = [('mbc', d.get('VSL_NAME'), mbc_name), ('customer', d.get('Customer'), customer)] + \
-                   [('cargo', src, target) for src, target, _ in lines]
+                           VALUES (%s, %s, %s, %s)''', [mbc_id, x['customer'], x['cargo'], x['qty']])
+        doc = {'id': mbc_id, 'vcn_num': vcn, 'vessel': d.get('VSL_NAME'),
+               'header': header, 'load_port': load_port, 'lines': lines}
+        if dry_run:
+            raise _Preview()
+
+        remember = [('mbc', d.get('VSL_NAME'), mbc_name)]
+        for x in lines:
+            remember += [('cargo', x['source'], x['cargo']), ('customer', x['customer_src'], x['customer'])]
         for kind, source, target in remember:
             if source:
                 cur.execute('''INSERT INTO mbc_jaigarh_name_map (kind, source, target) VALUES (%s, %s, %s)
@@ -214,7 +282,11 @@ def import_vcn(vcn, mbc_name, customer, cargo_map, username, user_id=None):
                        VALUES ('MBC01', %s, 'Imported', %s, %s)""",
                     [mbc_id, f'Imported from Jaigarh voyage {vcn} ({d.get("VSL_NAME")})', username])
         conn.commit()
-        return {'id': mbc_id, 'doc_num': doc_num}, None
+        return doc, None
+    except _Preview:
+        conn.rollback()
+        doc.pop('id')
+        return doc, None
     except Exception:
         conn.rollback()
         raise
