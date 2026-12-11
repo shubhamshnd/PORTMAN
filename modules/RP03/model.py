@@ -13,8 +13,18 @@ Two sources, in this order:
   2. The median table below, whenever the model has no answer or cannot load.
 p10/p90 ride along so the board can show a band rather than a false point
 estimate. eta_service.py logs every ETA and retrains weekly; see eta_learn.py.
+
+MBCs still loading at / sailing from Jaigarh come from the Jaigarh feed
+(modules/MBC01/jaigarh.py) before anyone has made their MBC01 document; they are
+added at board time only, never to _fetch(), so the ETA learning loop keeps
+training on real MBC01 voyages alone.
+
+The board is a Gantt cascade: one row per vessel, time across. Staff set the
+berth; the customer (shared page, share.py) sets route and priority.
 """
 import logging
+import threading
+import time
 from collections import defaultdict
 from datetime import datetime, timedelta
 from statistics import median, quantiles
@@ -46,6 +56,8 @@ MBC_STAGES = [
     ('arrival_gull_island',    'Arrived Gull Island'),
     ('departure_gull_island',  'Departed Gull Island'),
 ]
+# The milestone that ends "at the load point" and starts the voyage to Dharamtar.
+DEPART = {'BARGE': 'cast_off_mv', 'MBC': 'cast_off_load_port'}
 
 BARGE_ARRIVAL, BARGE_DONE = 'along_side_berth', 'completed_discharge_berth'
 MBC_ARRIVAL,   MBC_DONE   = 'vessel_arrival_port', 'unloading_completed'
@@ -54,10 +66,10 @@ MIN_N = 30          # below this a stage has no trustworthy median
 MAX_H = 240.0       # a leg longer than 10 days is a data error, not a voyage
 STALE_DAYS = 7      # a trip untouched this long is an abandoned document
 OPS_HOUR = 7        # the operational day runs 07:00 → 07:00
-HORIZON_DAYS = 2    # today + tomorrow
-SLOT_MIN = 30       # grid resolution
-SLOTS_PER_DAY = 24 * 60 // SLOT_MIN
-NO_PRIORITY = 9999  # unranked trips sort after ranked ones inside a slot
+BEFORE_H, AFTER_H = 24, 48   # Gantt window around now
+TICK_H = 6
+PRIORITIES = range(1, 11)    # customer priority choices
+CACHE_S = 60        # ETAs are recomputed at most once a minute; plans are always fresh
 # ponytail: a berth double-book is called on ETAs closer together than this.
 # There is no discharge-duration model — tune the constant, or measure per-berth
 # occupancy from completed trips if the false alarms start costing attention.
@@ -84,14 +96,16 @@ def _int(val):
         return None
 
 
+# ----------------------------------------------------------------------------
+# Plans: berth (staff), route + priority (customer)
+# ----------------------------------------------------------------------------
 def _plans():
     """{(kind, trip_id): plan row} — the only table this module owns."""
     conn = get_db()
     cur = get_cursor(conn)
     cur.execute('''
         SELECT p.trip_kind, p.trip_id, p.berth_id, p.route_id, p.priority,
-               p.planned_at, p.remarks, p.updated_by, p.updated_at,
-               b.berth_name, r.route_name
+               p.updated_by, p.updated_at, b.berth_name, r.route_name
         FROM rp03_arrival_plan p
         LEFT JOIN port_berth_master b ON b.id = p.berth_id
         LEFT JOIN conveyor_routes   r ON r.id = p.route_id
@@ -102,8 +116,8 @@ def _plans():
     return out
 
 
-def _options():
-    """Berth and route choices for the assign form, straight from the masters."""
+def options():
+    """Berth and route choices, straight from the masters."""
     conn = get_db()
     cur = get_cursor(conn)
     cur.execute('SELECT id, berth_name FROM port_berth_master '
@@ -117,47 +131,48 @@ def _options():
     return berths, routes
 
 
-def save_plan(form, user):
-    """Upsert one trip's plan. Everything blank deletes the row — a plan with
-    no berth, route, priority, pin or remark is the same as no plan."""
+def save_plan(form, user, fields):
+    """Upsert only `fields` of one trip's plan ('berth_id' for staff; 'route_id',
+    'priority' for the customer), leaving the other side's choices alone. A plan
+    with nothing left in it is deleted."""
     kind = (form.get('kind') or '').strip().upper()
     if kind not in ('BARGE', 'MBC'):
         raise ValueError('unknown trip kind: %r' % kind)
     trip_id = _int(form.get('trip_id'))
     if trip_id is None:
         raise ValueError('missing trip id')
-    berth_id = _int(form.get('berth_id'))
-    route_id = _int(form.get('route_id'))
-    priority = _int(form.get('priority'))
-    planned = _dt(form.get('planned_at'))
-    remarks = (form.get('remarks') or '').strip() or None
+    berths, routes = options()
+    values = {}
+    for f in fields:
+        v = _int(form.get(f))
+        if v is not None:
+            ok = {'berth_id': {b['id'] for b in berths},
+                  'route_id': {r['id'] for r in routes},
+                  'priority': set(PRIORITIES)}[f]
+            if v not in ok:
+                raise ValueError('%s %r is not an allowed choice' % (f, v))
+        values[f] = v
 
+    cols = list(values)
     conn = get_db()
     cur = get_cursor(conn)
-    if not any((berth_id, route_id, priority, planned, remarks)):
-        cur.execute('DELETE FROM rp03_arrival_plan WHERE trip_kind = %s AND trip_id = %s',
-                    [kind, trip_id])
-    else:
-        cur.execute('''
-            INSERT INTO rp03_arrival_plan
-                (trip_kind, trip_id, berth_id, route_id, priority, planned_at,
-                 remarks, updated_by, updated_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-            ON CONFLICT (trip_kind, trip_id) DO UPDATE SET
-                berth_id   = EXCLUDED.berth_id,
-                route_id   = EXCLUDED.route_id,
-                priority   = EXCLUDED.priority,
-                planned_at = EXCLUDED.planned_at,
-                remarks    = EXCLUDED.remarks,
-                updated_by = EXCLUDED.updated_by,
-                updated_at = EXCLUDED.updated_at
-        ''', [kind, trip_id, berth_id, route_id, priority, planned, remarks,
-              user, datetime.now()])
+    cur.execute(f'''
+        INSERT INTO rp03_arrival_plan (trip_kind, trip_id, {', '.join(cols)}, updated_by, updated_at)
+        VALUES (%s, %s, {', '.join(['%s'] * len(cols))}, %s, %s)
+        ON CONFLICT (trip_kind, trip_id) DO UPDATE SET
+            {', '.join(f'{c} = EXCLUDED.{c}' for c in cols)},
+            updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at
+    ''', [kind, trip_id] + [values[c] for c in cols] + [user, datetime.now()])
+    cur.execute('''DELETE FROM rp03_arrival_plan WHERE trip_kind = %s AND trip_id = %s
+                   AND berth_id IS NULL AND route_id IS NULL AND priority IS NULL''', [kind, trip_id])
     conn.commit()
     cur.close()
     conn.close()
 
 
+# ----------------------------------------------------------------------------
+# Trips and ETAs
+# ----------------------------------------------------------------------------
 def _fetch():
     conn = get_db()
     cur = get_cursor(conn)
@@ -195,6 +210,22 @@ def _fetch():
     return barges, mbcs
 
 
+def _with_jaigarh(mbcs):
+    """MBC01 rows with Jaigarh's times filling blank load-port milestones, plus the
+    voyages Jaigarh has and MBC01 does not yet. The board must open without them."""
+    try:
+        from modules.MBC01.jaigarh import rp03_rows
+        extra, times = rp03_rows()
+    except Exception:
+        log.exception('RP03: Jaigarh feed unavailable, board shows MBC01 only')
+        return list(mbcs)
+    for r in mbcs:
+        for col, val in (times.get(r['id']) or {}).items():
+            if val and not r.get(col):
+                r[col] = val
+    return list(mbcs) + extra
+
+
 def _leg_table(rows, stages, arrival_col):
     """{stage: (p10, p50, p90, n)} hours from that milestone to arrival."""
     samples = defaultdict(list)
@@ -230,14 +261,24 @@ def _model_etas(barges, mbcs, now):
         return {}
 
 
-def _learning(barges, mbcs, now):
-    """Track record of the logged ETAs, or None before eta_service has run."""
-    try:
-        from .eta_learn import status
-        return status(barges, mbcs, now)
-    except Exception:
-        log.exception('RP03: ETA track record unavailable')
-        return None
+_cache = {'at': 0.0, 'data': None}
+_cache_lock = threading.Lock()
+
+
+def _inputs(now, cached):
+    """Rows, model ETAs and leg tables: the slow part of a board, shared by the staff
+    and customer pages for CACHE_S seconds."""
+    with _cache_lock:
+        if cached and _cache['data'] and time.monotonic() - _cache['at'] < CACHE_S:
+            return _cache['data']
+        barges, mbcs = _fetch()
+        mbc_table = _leg_table(mbcs, MBC_STAGES, MBC_ARRIVAL)   # completed MBC01 voyages only
+        mbcs = _with_jaigarh(mbcs)
+        data = (barges, mbcs, _model_etas(barges, mbcs, now),
+                _leg_table(barges, BARGE_STAGES, BARGE_ARRIVAL), mbc_table)
+        if cached:
+            _cache.update(at=time.monotonic(), data=data)
+        return data
 
 
 def _open_trips(rows, stages, table, arrival_col, done_col, spec, now, plans, etas):
@@ -253,11 +294,8 @@ def _open_trips(rows, stages, table, arrival_col, done_col, spec, now, plans, et
         done = _dt(r[done_col])
         if arrival and done:
             continue                        # discharged and gone
-        last = None
-        for col, _label in stages:
-            t = _dt(r.get(col))
-            if t:
-                last = (col, t)
+        stamped = [(col, _dt(r.get(col))) for col, _l in stages if _dt(r.get(col))]
+        last = stamped[-1] if stamped else None
         seen_at = arrival or (last[1] if last else None)
         if not seen_at or seen_at < now - timedelta(days=STALE_DAYS):
             continue                        # abandoned document, not a voyage
@@ -271,16 +309,18 @@ def _open_trips(rows, stages, table, arrival_col, done_col, spec, now, plans, et
             'uom':        (r.get('quantity_uom') or 'MT'),
             'via':        (r.get(spec['via']) or '').strip(),
             'trip_label': spec['trip_label'](r),
+            'jaigarh':    bool(r.get('jaigarh')),    # not in MBC01 yet, from the Jaigarh feed
             'last_stage': labels.get(last[0], '') if last else '',
             'last_at':    last[1] if last else None,
+            'first_at':   stamped[0][1] if stamped else None,
+            'depart_at':  _dt(r.get(DEPART[spec['kind']])),
             'sort_at':    seen_at,
         }
         plan = plans.get((spec['kind'], r['id'])) or {}
         trip.update({
             'berth_id': plan.get('berth_id'), 'berth': plan.get('berth_name'),
             'route_id': plan.get('route_id'), 'route': plan.get('route_name'),
-            'priority': plan.get('priority'), 'remarks': plan.get('remarks'),
-            'planned_by': plan.get('updated_by'),
+            'priority': plan.get('priority'), 'planned_by': plan.get('updated_by'),
         })
         if arrival:
             trip.update({'bucket': 'arrived', 'arrived_at': arrival})
@@ -303,17 +343,8 @@ def _open_trips(rows, stages, table, arrival_col, done_col, spec, now, plans, et
                          'missed_tide': pred['missed_tide']})
             if pred['eta_p10'] and pred['eta_p90']:
                 trip.update({'eta_p10': pred['eta_p10'], 'eta_p90': pred['eta_p90']})
-        pinned = _dt(plan.get('planned_at'))
-        if pinned:
-            # The planner's slot wins; the derived ETA stays visible beside it so
-            # the plan drifting away from reality is something you can see.
-            trip['derived_eta'] = trip.get('eta')
-            if trip.get('eta'):
-                trip['drift_min'] = round((trip['eta'] - pinned).total_seconds() / 60)
-            trip.update({'eta': pinned, 'pinned': True})
-        # No band and no pin means either no milestone at all, or one with too
-        # few past samples to average — show it, don't guess. Hiding it loses
-        # the cargo.
+        # No band means either no milestone at all, or one with too few past
+        # samples to average — show it, don't guess. Hiding it loses the cargo.
         trip['bucket'] = 'inbound' if trip.get('eta') else 'unknown'
         trips.append(trip)
     return trips
@@ -343,50 +374,50 @@ def _latest_per_vessel(trips):
     return list(best.values())
 
 
-def _slot_time(ops_start, idx):
-    return (ops_start + timedelta(minutes=SLOT_MIN * idx)).strftime('%H:%M')
+# ----------------------------------------------------------------------------
+# Gantt
+# ----------------------------------------------------------------------------
+def _bars(t, now, start, end):
+    """Segments (CSS class, left %, width %) and the ETA marker for one trip row."""
+    span = (end - start).total_seconds()
 
+    def pct(x):
+        return min(max((x - start).total_seconds() / span * 100, 0.0), 100.0)
 
-def _merge_rows(slots, ops_start, live_idx):
-    """One row per slot, except that runs of slots empty on EVERY day collapse
-    into a single 'no arrivals' row. The live slot never merges, so the now-line
-    stays on the board even in the middle of a quiet stretch."""
-    def quiet(i):
-        return not any(slots[i]) and i != live_idx
+    segs = []
 
-    rows, i, n = [], 0, len(slots)
-    while i < n:
-        if not quiet(i):
-            rows.append({'label': '%s–%s' % (_slot_time(ops_start, i),
-                                             _slot_time(ops_start, i + 1)),
-                         'now': i == live_idx, 'empty': False, 'span': 1,
-                         'cells': slots[i]})
-            i += 1
-            continue
-        j = i
-        while j < n and quiet(j):
-            j += 1
-        rows.append({'label': '%s – %s' % (_slot_time(ops_start, i),
-                                           _slot_time(ops_start, j)),
-                     'now': False, 'empty': True, 'span': j - i, 'cells': None})
-        i = j
-    return rows
+    def seg(cls, a, b, title):
+        if a and b and b > a and b > start and a < end:
+            left, right = round(pct(a), 2), round(pct(b), 2)
+            if right > left:
+                segs.append({'cls': cls, 'left': left, 'width': round(right - left, 2), 'title': title})
 
-
-def _slot_order(t):
-    """Inside a slot: planner priority first, then ETA. Unranked sorts last."""
-    return (t['priority'] if t.get('priority') else NO_PRIORITY, t['eta'])
+    fmt = '%d-%m %H:%M'
+    arrived, eta, dep = t.get('arrived_at'), t.get('eta'), t.get('depart_at')
+    at_lp = 'At %s' % (t['via'] or 'load point')
+    if arrived:
+        seg('load', t['first_at'], dep or arrived, at_lp)
+        seg('sail', dep, arrived, 'Sailing to Dharamtar')
+        seg('port', arrived, max(now, arrived), 'At Dharamtar since %s' % arrived.strftime(fmt))
+    else:
+        seg('load', t['first_at'], dep or min(now, eta), at_lp)
+        if eta < now:
+            seg('late', dep or t['first_at'], now, 'Overdue: ETA was %s' % eta.strftime(fmt))
+        else:
+            seg('sail', dep or now, eta, 'Sailing to Dharamtar' if dep else 'Still at load point')
+        seg('band', t.get('eta_p10'), t.get('eta_p90'), 'Likely arrival window %s to %s' % (
+            t['eta_p10'].strftime(fmt), t['eta_p90'].strftime(fmt)) if t.get('eta_p10') else '')
+    marker = round(pct(eta), 2) if eta and start <= eta <= end else None
+    return segs, marker
 
 
 def board(now=None):
-    """Two operational days of half-hourly arrival slots, plus what falls outside."""
+    """The Gantt cascade: every live barge / MBC, ordered by when it reaches (or
+    reached) Dharamtar, over BEFORE_H hours back to AFTER_H ahead."""
+    cached = now is None
     now = now or datetime.now()
-    barges, mbcs = _fetch()
+    barges, mbcs, etas, barge_table, mbc_table = _inputs(now, cached)
     plans = _plans()
-
-    etas = _model_etas(barges, mbcs, now)
-    barge_table = _leg_table(barges, BARGE_STAGES, BARGE_ARRIVAL)
-    mbc_table   = _leg_table(mbcs,   MBC_STAGES,   MBC_ARRIVAL)
 
     trips = _latest_per_vessel(
         _open_trips(barges, BARGE_STAGES, barge_table, BARGE_ARRIVAL, BARGE_DONE,
@@ -398,62 +429,45 @@ def board(now=None):
                       {'kind': 'MBC', 'name': 'mbc_name', 'qty': 'bl_quantity',
                        'via': 'load_port', 'trip_label': lambda r: r.get('doc_num') or ''},
                       now, plans, etas))
-    inbound = [t for t in trips if t['bucket'] == 'inbound']
     at_port = [t for t in trips if t['bucket'] == 'arrived']
+    inbound = [t for t in trips if t['bucket'] == 'inbound']
     unknown = [t for t in trips if t['bucket'] == 'unknown']
     _flag_berth_clashes(inbound + at_port)
-    missed = sum(1 for t in inbound if t.get('missed_tide'))
 
-    # Operational day: before 07:00 we are still inside yesterday's ops day.
-    ops_start = now.replace(hour=OPS_HOUR, minute=0, second=0, microsecond=0)
-    if now.hour < OPS_HOUR:
-        ops_start -= timedelta(days=1)
-    slot_secs = SLOT_MIN * 60
+    start = now.replace(minute=0, second=0, microsecond=0) - timedelta(hours=BEFORE_H)
+    end = start + timedelta(hours=BEFORE_H + AFTER_H + 1)
+    rows = sorted(at_port, key=lambda x: x['arrived_at']) + sorted(inbound, key=lambda x: x['eta'])
+    for t in rows:
+        t['bars'], t['marker'] = _bars(t, now, start, end)
+        t['overdue'] = t['bucket'] == 'inbound' and t['eta'] < now
+        t['beyond'] = t['bucket'] == 'inbound' and t['eta'] > end
 
-    slots = [[[] for _ in range(HORIZON_DAYS)] for _ in range(SLOTS_PER_DAY)]
-    # Arrived trips show at the hour they arrived, today only. Older ones are not
-    # listed, but still count for clashes because they are holding the berth.
-    arrived = [t for t in sorted(at_port, key=lambda x: x['arrived_at'])
-               if ops_start <= t['arrived_at'] < ops_start + timedelta(days=1)]
-    for t in arrived:
-        slots[int((t['arrived_at'] - ops_start).total_seconds() // slot_secs)][0].append(t)
-    clashes = sum(1 for t in inbound + arrived if t.get('berth_clash'))
+    span = (end - start).total_seconds()
+    ticks = []
+    tick = start + timedelta(hours=(OPS_HOUR - start.hour) % TICK_H)
+    while tick < end:
+        ticks.append({'pct': round((tick - start).total_seconds() / span * 100, 2),
+                      'label': tick.strftime('%a %d %H:%M' if tick.hour == OPS_HOUR else '%H:%M'),
+                      'day': tick.hour == OPS_HOUR})
+        tick += timedelta(hours=TICK_H)
 
-    overdue, beyond = [], []
-    for t in sorted(inbound, key=_slot_order):
-        idx = int((t['eta'] - ops_start).total_seconds() // slot_secs)
-        if idx < 0:
-            overdue.append(t)               # ETA has passed, arrival not stamped
-        elif idx >= SLOTS_PER_DAY * HORIZON_DAYS:
-            beyond.append(t)
-        else:
-            slots[idx % SLOTS_PER_DAY][idx // SLOTS_PER_DAY].append(t)
-
-    days = [{'start': ops_start + timedelta(days=d),
-             'end':   ops_start + timedelta(days=d + 1),
-             'label': ('Today', 'Tomorrow')[d] if d < 2 else 'Day %d' % (d + 1)}
-            for d in range(HORIZON_DAYS)]
-    live_idx = int((now - ops_start).total_seconds() // slot_secs)
-    berths, routes = _options()
-
-    basis = ([{'kind': 'BARGE', 'stage': lbl, 'p50': barge_table[c][1], 'n': barge_table[c][3]}
-              for c, lbl in BARGE_STAGES if c in barge_table] +
-             [{'kind': 'MBC', 'stage': lbl, 'p50': mbc_table[c][1], 'n': mbc_table[c][3]}
-              for c, lbl in MBC_STAGES if c in mbc_table])
-
+    berths, routes = options()
     return {
-        'now': now, 'ops_start': ops_start, 'days': days,
-        'rows': _merge_rows(slots, ops_start, live_idx),
-        'slots': slots, 'overdue': overdue, 'beyond': beyond,
-        'arrived': arrived,
+        'now': now, 'start': start, 'end': end, 'ticks': ticks,
+        'now_pct': round((now - start).total_seconds() / span * 100, 2),
+        'rows': rows,
         'unknown': sorted(unknown, key=lambda x: x['sort_at'], reverse=True),
-        'inbound_count': sum(len(c) for row in slots for c in row) - len(arrived),
-        'basis': basis, 'berths': berths, 'routes': routes, 'clashes': clashes,
-        'missed': missed, 'modelled': sum(1 for t in inbound if t.get('eta_source') == 'model'),
-        'slot_secs': slot_secs, 'learning': _learning(barges, mbcs, now),
+        'counts': {'at_port': len(at_port), 'inbound': len(inbound),
+                   'next24': sum(1 for t in inbound if now <= t['eta'] < now + timedelta(hours=24)),
+                   'overdue': sum(1 for t in inbound if t['eta'] < now),
+                   'jaigarh': sum(1 for t in rows if t['jaigarh']),
+                   'clashes': sum(1 for t in rows if t.get('berth_clash')),
+                   'missed': sum(1 for t in inbound if t.get('missed_tide'))},
+        'berths': berths, 'routes': routes, 'priorities': list(PRIORITIES),
     }
 
 
+# ----------------------------------------------------------------------------
 def _busy_stamp():
     """Where the data actually ends — so the selfcheck has live rows to assert
     on even against a restored dump whose data stopped months ago. The 95th
@@ -468,82 +482,48 @@ def _busy_stamp():
     return datetime.fromtimestamp(epochs[int(len(epochs) * 0.95)])
 
 
-def _check_merge():
-    """Pure check on the row merging — no DB, so it runs on any dataset."""
+def _check_pure():
+    """No-DB checks: clash flagging and bar geometry."""
     start = datetime(2026, 1, 1, OPS_HOUR)
-    empty = [[[] for _ in range(HORIZON_DAYS)] for _ in range(SLOTS_PER_DAY)]
-
-    rows = _merge_rows(empty, start, -1)         # nothing anywhere, no live slot
-    assert len(rows) == 1 and rows[0]['empty'] and rows[0]['span'] == SLOTS_PER_DAY
-
-    busy = [[[] for _ in range(HORIZON_DAYS)] for _ in range(SLOTS_PER_DAY)]
-    busy[5][1].append({'name': 'X'})             # occupied on the second day only
-    rows = _merge_rows(busy, start, 9)
-    assert sum(r['span'] for r in rows) == SLOTS_PER_DAY, 'rows must cover the day'
-    assert [r['span'] for r in rows] == [5, 1, 3, 1, SLOTS_PER_DAY - 10]
-    assert not rows[1]['empty'] and rows[1]['cells'] is busy[5]
-    assert rows[3]['now'] and not rows[3]['empty'], 'the live slot must never merge'
-    assert all(r['cells'] is None for r in rows if r['empty'])
-
     a = {'berth_id': 1, 'eta': start, 'name': 'A'}
     b = {'berth_id': 1, 'eta': start + timedelta(hours=BERTH_GAP_H - 1), 'name': 'B'}
     c = {'berth_id': 1, 'eta': start + timedelta(hours=BERTH_GAP_H * 3), 'name': 'C'}
     _flag_berth_clashes([a, b, c])
     assert a.get('berth_clash') and b.get('berth_clash') and not c.get('berth_clash')
 
+    now, end = start + timedelta(hours=24), start + timedelta(hours=72)
+    t = {'via': 'JSW JAIGAD', 'first_at': start + timedelta(hours=20), 'depart_at': start + timedelta(hours=22),
+         'eta': start + timedelta(hours=30), 'eta_p10': start + timedelta(hours=28),
+         'eta_p90': start + timedelta(hours=33)}
+    segs, marker = _bars(t, now, start, end)
+    assert [s['cls'] for s in segs] == ['load', 'sail', 'band']
+    assert all(0 <= s['left'] and s['left'] + s['width'] <= 100.01 for s in segs)
+    assert abs(segs[0]['left'] + segs[0]['width'] - segs[1]['left']) < 0.01, 'sailing must start where loading ends'
+    assert marker == round(30 / 72 * 100, 2)
+    late = dict(t, eta=start + timedelta(hours=23))
+    assert 'late' in [s['cls'] for s in _bars(late, now, start, end)[0]]
+
 
 def _demo(now=None):
     """Self-check: run against the live DB and assert the board holds together."""
-    _check_merge()
+    _check_pure()
     b = board(now=now)
-    if not b['inbound_count'] and now is None:
-        # Every trip is older than STALE_DAYS: rewind to where the data ends so
-        # the assertions below actually exercise a populated board.
+    if not b['rows'] and now is None:
+        # Every trip is older than STALE_DAYS: rewind to where the data ends.
         return _demo(now=_busy_stamp())
-    assert len(b['slots']) == SLOTS_PER_DAY
-    assert all(len(r) == HORIZON_DAYS for r in b['slots'])
-    assert b['ops_start'].hour == OPS_HOUR
-    assert b['ops_start'] <= b['now'] < b['ops_start'] + timedelta(days=1)
-    assert sum(r['span'] for r in b['rows']) == SLOTS_PER_DAY
-    assert not any(r['empty'] and r['cells'] for r in b['rows'])
-    on_board = [t for row in b['slots'] for cell in row for t in cell]
-    for t in b['arrived']:
-        i = int((t['arrived_at'] - b['ops_start']).total_seconds() // b['slot_secs'])
-        assert t in b['slots'][i][0], 'arrival not in its own slot today'
-    placed = [t for t in on_board if t['bucket'] == 'inbound']
-    assert len(on_board) == len(placed) + len(b['arrived'])
-    assert len(placed) == b['inbound_count']
-    for t in placed:
-        assert b['ops_start'] <= t['eta'] < b['ops_start'] + timedelta(days=HORIZON_DAYS)
-        if t.get('pinned'):
-            if t.get('derived_eta'):
-                assert t['drift_min'] == round(
-                    (t['derived_eta'] - t['eta']).total_seconds() / 60), 'drift mismatch'
-        else:
-            assert t['eta_p10'] <= t['eta'] <= t['eta_p90'], 'band inverted for %s' % t['name']
-            if t.get('eta_source') == 'model':
-                assert t['eta'] >= b['now'].replace(second=0, microsecond=0), 'model ETA in the past'
-            # a stamp mistyped into the future is not a milestone to the model
-            assert t['eta'] >= min(t['last_at'], b['now'].replace(second=0, microsecond=0)), 'ETA before its own milestone'
-    for cell in (c for row in b['slots'] for c in row):
-        ranks = [_slot_order(t) for t in cell if t['bucket'] == 'inbound']
-        assert ranks == sorted(ranks), 'priority order broken inside a slot'
-    for t in b['overdue']:
-        assert t['eta'] < b['ops_start']
-    names = [(t['kind'], t['name'].upper())
-             for t in placed + b['overdue'] + b['beyond'] + b['arrived'] + b['unknown']]
+    names = [(t['kind'], t['name'].upper()) for t in b['rows'] + b['unknown']]
     assert len(names) == len(set(names)), 'a vessel appears on the board twice'
-    for row in b['basis']:
-        assert row['n'] >= MIN_N and 0 <= row['p50'] <= MAX_H
-    planned = [t for t in placed + b['overdue'] + b['arrived'] + b['unknown']
-               if t.get('berth_id') or t.get('route_id') or t.get('priority')]
-    print('%d of the inbound trips use the v6 model, %d missed a tide' % (b['modelled'], b['missed']))
-    print('RP03 selfcheck OK @ %s — %d inbound in %d h, %d overdue, %d arrived today, %d no-ETA, '
-          'basis %d stages, %d rows (%d merged), %d planned, %d berths, %d routes'
-          % (b['now'].strftime('%Y-%m-%d %H:%M'), b['inbound_count'],
-             24 * HORIZON_DAYS, len(b['overdue']), len(b['arrived']),
-             len(b['unknown']), len(b['basis']), len(b['rows']),
-             sum(1 for r in b['rows'] if r['empty']), len(planned),
+    keys = [t.get('arrived_at') or t['eta'] for t in b['rows']]
+    arrived = [t for t in b['rows'] if t['bucket'] == 'arrived']
+    assert keys[:len(arrived)] == sorted(keys[:len(arrived)]) and keys[len(arrived):] == sorted(keys[len(arrived):]), 'cascade out of order'
+    for t in b['rows']:
+        for s in t['bars']:
+            assert 0 <= s['left'] <= 100 and s['width'] > 0 and s['left'] + s['width'] <= 100.01
+        if t['bucket'] == 'inbound' and t.get('eta_p10'):
+            assert t['eta_p10'] <= t['eta'] <= t['eta_p90'], 'band inverted for %s' % t['name']
+    assert 0 <= b['now_pct'] <= 100 and b['ticks']
+    print('RP03 selfcheck OK @ %s — %s, %d no-ETA, %d berths, %d routes'
+          % (b['now'].strftime('%Y-%m-%d %H:%M'), b['counts'], len(b['unknown']),
              len(b['berths']), len(b['routes'])))
 
 

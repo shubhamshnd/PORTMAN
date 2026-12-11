@@ -16,6 +16,7 @@ import difflib
 import json
 import math
 import re
+import zlib
 from datetime import datetime, timedelta
 
 from database import get_db, get_cursor
@@ -121,9 +122,66 @@ def _masters(cur):
 
 
 # ----------------------------------------------------------------------------
+def voyage_id(vcn):
+    """Stable negative int for a not-yet-imported Jaigarh voyage, so RP03 can hold a plan
+    (route / priority) for it in rp03_arrival_plan as ('MBC', voyage_id) until it becomes a
+    real MBC01 document. Negative so it never collides with mbc_header ids."""
+    return -(zlib.crc32(vcn.encode()) & 0x7fffffff) or -1
+
+
+def rp03_rows():
+    """(extra MBC rows, {mbc_id: jaigarh times}) for the RP03 board.
+
+    Extra rows: voyages loading at / sailed from Jaigarh that are not in MBC01 yet, shaped like
+    RP03's own MBC rows, so its ETA machinery predicts their Dharamtar arrival. Only vessels that
+    match the MBC master: a ship that is not ours is not coming to DPPL.
+    Times: for imported MBCs, Jaigarh's latest ATA / ATD fill load-port times MBC01 left blank."""
+    conn = get_db()
+    cur = get_cursor(conn)
+    try:
+        cur.execute("SELECT to_regclass('public.mbc_jaigarh_feed') AS t")
+        if not cur.fetchone()['t']:
+            return [], {}
+        mbcs, _, cargo_types, name_map = _masters(cur)
+        cur.execute('''SELECT vcn_num, cargo, row_data, mbc_id FROM mbc_jaigarh_feed
+                       WHERE dismissed_at IS NULL ORDER BY vcn_num, cargo''')
+        feed = cur.fetchall()
+    finally:
+        conn.close()
+    match_mbc = _Matcher('mbc', mbcs, name_map)
+    groups, times = {}, {}
+    for r in feed:
+        d = r['row_data']
+        if r['mbc_id']:
+            times[r['mbc_id']] = {'arrived_load_port': _ts(d.get('ATA')), 'cast_off_load_port': _ts(d.get('ATD'))}
+        else:
+            groups.setdefault(r['vcn_num'], []).append(r)
+    rows = []
+    for vcn, rs in groups.items():
+        d = rs[0]['row_data']
+        mbc = match_mbc(d.get('VSL_NAME'))
+        if not mbc['value']:
+            continue
+        cargo = [name_map.get(('cargo', r['cargo'])) or r['cargo'] for r in rs]
+        rows.append({
+            'id': voyage_id(vcn), 'mbc_name': mbc['value'], 'doc_num': vcn,
+            'cargo_name': ', '.join(dict.fromkeys(cargo)),
+            'bl_quantity': sum(_num(r['row_data'].get('LoadedMT')) for r in rs),
+            'quantity_uom': 'MT', 'load_port': LOAD_PORT, 'operation_type': 'Import',
+            'arrived_load_port': _ts(d.get('ATA')), 'lp_alongside_berth': None,
+            # stockyard-log times are not berth loading times (they fall after ATD): left out
+            'lp_loading_commenced': None, 'lp_loading_completed': None,
+            'cast_off_load_port': _ts(d.get('ATD')),
+            'arrival_gull_island': None, 'departure_gull_island': None, 'vessel_arrival_port': None,
+            'unloading_commenced': None, 'unloading_completed': None, 'vessel_unloading_berth': None,
+            'jaigarh': True,
+        })
+    return rows, times
+
+
 def receive(rows):
-    """Upsert pushed rows. Rows of an already imported voyage are left as imported.
-    Returns (count, error)."""
+    """Upsert pushed rows. An imported voyage keeps its mbc_id; its times still refresh, so a
+    sailing recorded after import reaches RP03. Returns (count, error)."""
     if not isinstance(rows, list) or not rows:
         return 0, 'Body must be a non-empty JSON list of rows'
     if len(rows) > MAX_ROWS:
@@ -143,8 +201,7 @@ def receive(rows):
             cur.execute('''INSERT INTO mbc_jaigarh_feed (vcn_num, cargo, row_data, received_at)
                            VALUES (%s, %s, %s::jsonb, NOW())
                            ON CONFLICT (vcn_num, cargo) DO UPDATE
-                           SET row_data = EXCLUDED.row_data, received_at = NOW()
-                           WHERE mbc_jaigarh_feed.mbc_id IS NULL''', [vcn, cargo, data])
+                           SET row_data = EXCLUDED.row_data, received_at = NOW()''', [vcn, cargo, data])
         conn.commit()
     finally:
         conn.close()
@@ -278,6 +335,9 @@ def import_vcn(vcn, mbc_name, picks, username, user_id=None, dry_run=False):
                             [kind, source, target])
         cur.execute('UPDATE mbc_jaigarh_feed SET mbc_id = %s WHERE vcn_num = %s AND mbc_id IS NULL',
                     [mbc_id, vcn])
+        # Route / priority set in RP03 while the voyage was still Jaigarh-only follows it.
+        cur.execute('''UPDATE rp03_arrival_plan SET trip_id = %s
+                       WHERE trip_kind = 'MBC' AND trip_id = %s''', [mbc_id, voyage_id(vcn)])
         cur.execute("""INSERT INTO approval_log (module_code, record_id, action, comment, actioned_by)
                        VALUES ('MBC01', %s, 'Imported', %s, %s)""",
                     [mbc_id, f'Imported from Jaigarh voyage {vcn} ({d.get("VSL_NAME")})', username])

@@ -1,0 +1,146 @@
+{# RP03 Gantt cascade, shared by the staff page (rp03.html, mode='staff': berth) and the
+   customer page (rp03_share.html, mode='customer': route + priority). No JS beyond
+   submitting a dropdown on change; all geometry comes from model.board(). #}
+
+{% macro gantt_css() %}
+<style>
+    .g-legend { display:flex; flex-wrap:wrap; gap:14px; font-size:11px; color:var(--text-secondary,#4a5568); margin:0 0 8px; }
+    .g-legend i { display:inline-block; width:18px; height:9px; border-radius:2px; vertical-align:middle; margin-right:4px; }
+    .gantt { position:relative; border:1px solid var(--border-color,#e2e8f0); border-radius:6px; overflow:hidden;
+             background:var(--bg-primary,#fff); }
+    .g-row { display:grid; grid-template-columns:360px 1fr; border-top:1px solid var(--border-color,#e2e8f0); position:relative; }
+    .g-row:first-child { border-top:none; }
+    .g-head { background:var(--bg-secondary,#f7fafc); font-size:11px; color:var(--text-secondary,#4a5568); height:30px; }
+    .g-label { padding:6px 8px; font-size:12px; color:var(--text-primary,#1a202c); z-index:2; background:var(--bg-primary,#fff);
+               border-right:1px solid var(--border-color,#e2e8f0); }
+    .g-head .g-label { background:inherit; font-weight:600; display:flex; align-items:center; }
+    .g-track { position:relative; min-height:40px; }
+    .g-grid { position:absolute; top:0; bottom:0; left:360px; right:0; pointer-events:none; z-index:1; }
+    .g-grid .tick { position:absolute; top:0; bottom:0; border-left:1px dashed rgba(127,127,127,.25); }
+    .g-grid .tick.day { border-left:1px solid rgba(127,127,127,.55); }
+    .g-grid .tick span { position:absolute; top:8px; left:4px; font-size:10px; white-space:nowrap; color:var(--text-secondary,#4a5568); }
+    .g-grid .tick.day span { font-weight:700; color:var(--text-primary,#1a202c); }
+    .g-grid .now { position:absolute; top:0; bottom:0; border-left:2px solid #e53e3e; }
+    .g-grid .now span { position:absolute; top:8px; left:4px; font-size:10px; font-weight:700; color:#e53e3e; background:var(--bg-secondary,#f7fafc); padding:0 3px; }
+    .seg { position:absolute; top:13px; height:14px; border-radius:3px; }
+    .seg.load { background:#a0aec0; }
+    .seg.sail { background:#4a90d9; }
+    .seg.port { background:#38a169; }
+    .seg.late { background:repeating-linear-gradient(45deg,#fc8181,#fc8181 4px,#fed7d7 4px,#fed7d7 8px); }
+    .seg.band { top:9px; height:22px; background:rgba(74,144,217,.18); border:1px dashed rgba(74,144,217,.7); }
+    .mk { position:absolute; top:11px; width:12px; height:12px; margin-left:-6px; transform:rotate(45deg); background:#2c5282;
+          border:2px solid #fff; z-index:2; box-shadow:0 0 0 1px #2c5282; }
+    .mk.late { background:#e53e3e; box-shadow:0 0 0 1px #e53e3e; }
+    .beyond { position:absolute; right:4px; top:12px; font-size:10px; font-weight:700; color:#2c5282; }
+    .g-name { font-weight:700; }
+    .g-sub { color:var(--text-secondary,#4a5568); font-size:11px; }
+    .g-when { font-variant-numeric:tabular-nums; font-weight:700; }
+    .tag { font-size:9px; font-weight:700; padding:1px 5px; border-radius:3px; color:#fff; margin-right:4px; letter-spacing:.3px; }
+    .tag.barge { background:#38a169; } .tag.mbc { background:#dd6b20; } .tag.jgd { background:#805ad5; }
+    .flag { font-size:9px; font-weight:700; padding:0 4px; border-radius:3px; border:1px solid; margin-left:4px; }
+    .flag.red { color:#e53e3e; border-color:#e53e3e; } .flag.blue { color:#fff; background:#2b6cb0; border-color:#2b6cb0; }
+    .asg { font-size:10px; font-weight:600; padding:1px 6px; border-radius:3px; border:1px solid; margin-right:3px; white-space:nowrap; }
+    .asg.berth { border-color:#4a90d9; color:#4a90d9; } .asg.route { border-color:#805ad5; color:#805ad5; }
+    .asg.prio { border-color:#d69e2e; color:#b7791f; } .asg.clash { background:#e53e3e; border-color:#e53e3e; color:#fff; }
+    .g-edit { display:flex; gap:6px; margin-top:4px; flex-wrap:wrap; }
+    .g-edit select { font-size:11px; padding:2px 4px; border:1px solid var(--border-color,#cbd5e0); border-radius:3px;
+                     background:var(--bg-secondary,#fff); color:var(--text-primary,#1a202c); max-width:160px; }
+    .g-empty { padding:16px; font-size:12px; color:var(--text-secondary,#4a5568); }
+    .g-unknown { margin-top:18px; }
+    .g-unknown h3 { font-size:13px; margin:0 0 4px; }
+    .g-unknown .g-label { border-right:none; border-top:1px solid var(--border-color,#e2e8f0); }
+    @media (max-width:760px) {
+        .g-row { grid-template-columns:1fr; }
+        .g-grid, .g-head { display:none; }
+        .g-label { border-right:none; }
+        .g-track { display:none; }
+    }
+</style>
+{% endmacro %}
+
+{% macro badges(t) %}
+    {% if t.berth %}<span class="asg berth {{ 'clash' if t.berth_clash }}" title="{{ 'Berth double-booked within 6 h' if t.berth_clash else 'Berth' }}">{{ t.berth }}</span>{% endif %}
+    {% if t.route %}<span class="asg route" title="Route">{{ t.route }}</span>{% endif %}
+    {% if t.priority %}<span class="asg prio" title="Priority">P{{ t.priority }}</span>{% endif %}
+{% endmacro %}
+
+{% macro editor(t, board, mode, action) %}
+{% if mode == 'staff' %}
+<form method="post" action="{{ action }}" class="g-edit">
+    <input type="hidden" name="kind" value="{{ t.kind }}"><input type="hidden" name="trip_id" value="{{ t.id }}">
+    <select name="berth_id" onchange="this.form.submit()" title="Berth">
+        <option value="">Berth —</option>
+        {% for b in board.berths %}<option value="{{ b.id }}" {{ 'selected' if b.id == t.berth_id }}>{{ b.berth_name }}</option>{% endfor %}
+    </select>
+</form>
+{% elif mode == 'customer' %}
+<form method="post" action="{{ action }}" class="g-edit">
+    <input type="hidden" name="kind" value="{{ t.kind }}"><input type="hidden" name="trip_id" value="{{ t.id }}">
+    <select name="route_id" onchange="this.form.submit()" title="Route">
+        <option value="">Route —</option>
+        {% for r in board.routes %}<option value="{{ r.id }}" {{ 'selected' if r.id == t.route_id }}>{{ r.route_name }}</option>{% endfor %}
+    </select>
+    <select name="priority" onchange="this.form.submit()" title="Priority (1 = first)">
+        <option value="">Priority —</option>
+        {% for p in board.priorities %}<option value="{{ p }}" {{ 'selected' if p == t.priority }}>Priority {{ p }}</option>{% endfor %}
+    </select>
+</form>
+{% endif %}
+{% endmacro %}
+
+{% macro label(t, board, mode, action) %}
+<div class="g-label">
+    <span class="tag {{ t.kind|lower }}">{{ t.kind }}</span>{% if t.jaigarh %}<span class="tag jgd" title="From the Jaigarh port system; no MBC01 document yet">JAIGARH</span>{% endif %}
+    <span class="g-name">{{ t.name }}</span>
+    <span class="g-sub">{{ t.trip_label }}</span>
+    <div class="g-sub">
+        {% if t.qty %}{{ '{:,.0f}'.format(t.qty) }} {{ t.uom }}{% endif %}{% if t.cargo %} · {{ t.cargo }}{% endif %}{% if t.via %} · ex {{ t.via }}{% endif %}
+    </div>
+    <div>
+        {% if t.arrived_at %}<span class="g-when">Arrived {{ t.arrived_at.strftime('%d-%m %H:%M') }}</span><span class="flag blue">AT PORT</span>
+        {% elif t.eta %}<span class="g-when" title="{% if t.eta_p10 %}Likely {{ t.eta_p10.strftime('%d-%m %H:%M') }} to {{ t.eta_p90.strftime('%d-%m %H:%M') }}{% endif %}{% if t.last_stage %} | last: {{ t.last_stage }} {{ t.last_at.strftime('%d-%m %H:%M') }}{% endif %}">ETA {{ t.eta.strftime('%d-%m %H:%M') }}</span>
+            {% if t.overdue %}<span class="flag red" title="ETA has passed, arrival not recorded yet">OVERDUE</span>{% endif %}
+            {% if t.missed_tide %}<span class="flag red" title="Moved to the next tide">NEXT TIDE</span>{% endif %}
+        {% else %}<span class="g-sub">No ETA yet{% if t.last_stage %} · last: {{ t.last_stage }} {{ t.last_at.strftime('%d-%m %H:%M') }}{% endif %}</span>{% endif %}
+        {{ badges(t) }}
+    </div>
+    {{ editor(t, board, mode, action) }}
+</div>
+{% endmacro %}
+
+{% macro gantt(board, mode, action) %}
+<div class="g-legend">
+    <span><i style="background:#a0aec0"></i>At load point</span>
+    <span><i style="background:#4a90d9"></i>Sailing to Dharamtar</span>
+    <span><i style="background:rgba(74,144,217,.18);border:1px dashed #4a90d9"></i>Likely arrival window</span>
+    <span><i style="background:#2c5282;width:9px;height:9px;transform:rotate(45deg)"></i>ETA</span>
+    <span><i style="background:#38a169"></i>At Dharamtar</span>
+    <span><i style="background:#fc8181"></i>Overdue</span>
+</div>
+<div class="gantt">
+    <div class="g-grid">
+        {% for k in board.ticks %}<div class="tick {{ 'day' if k.day }}" style="left:{{ k.pct }}%"><span>{{ k.label }}</span></div>{% endfor %}
+        <div class="now" style="left:{{ board.now_pct }}%"><span>NOW {{ board.now.strftime('%H:%M') }}</span></div>
+    </div>
+    <div class="g-row g-head"><div class="g-label">Vessel ({{ board.rows|length }})</div><div></div></div>
+    {% for t in board.rows %}
+    <div class="g-row" id="t-{{ t.kind }}-{{ t.id }}">
+        {{ label(t, board, mode, action) }}
+        <div class="g-track">
+            {% for s in t.bars %}<div class="seg {{ s.cls }}" style="left:{{ s.left }}%;width:{{ s.width }}%" title="{{ s.title }}"></div>{% endfor %}
+            {% if t.marker is not none %}<div class="mk {{ 'late' if t.overdue }}" style="left:{{ t.marker }}%" title="ETA {{ t.eta.strftime('%d-%m %H:%M') }}"></div>{% endif %}
+            {% if t.beyond %}<span class="beyond">→ ETA {{ t.eta.strftime('%d-%m %H:%M') }}</span>{% endif %}
+        </div>
+    </div>
+    {% else %}
+    <div class="g-empty">No barge or MBC on its way or at port right now.</div>
+    {% endfor %}
+</div>
+{% if board.unknown %}
+<div class="g-unknown">
+    <h3>No ETA yet ({{ board.unknown|length }})</h3>
+    <div class="g-sub">Too few past voyages from this milestone to estimate an arrival. Listed so the cargo is not lost.</div>
+    {% for t in board.unknown %}{{ label(t, board, mode, action) }}{% endfor %}
+</div>
+{% endif %}
+{% endmacro %}

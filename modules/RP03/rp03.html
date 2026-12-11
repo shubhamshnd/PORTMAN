@@ -1,96 +1,10 @@
 {% extends "base.html" %}
+{% import "_rp03_gantt.html" as g %}
 
 {% block title %}Arrival Planner — RP03{% endblock %}
 
-{# Plan badges: what a planner has assigned, or nothing at all. #}
-{% macro plan_badges(t) %}
-    {% if t.berth %}<span class="asg berth {{ 'clash' if t.berth_clash }}"
-         title="{{ 'Berth double-booked within 6 h' if t.berth_clash else 'Assigned berth' }}">{{ t.berth }}</span>{% endif %}
-    {% if t.route %}<span class="asg route" title="Assigned route">{{ t.route }}</span>{% endif %}
-    {% if t.priority %}<span class="asg prio" title="Priority in this slot">P{{ t.priority }}</span>{% endif %}
-{% endmacro %}
-
-{# The write path. One plain form per trip, no JS: POST then redirect. #}
-{% macro assign_form(t, board, can_edit) %}
-{% if can_edit %}
-<details class="assign">
-    <summary>{{ 'edit plan' if (t.berth or t.route or t.priority or t.pinned) else 'plan' }}</summary>
-    <form method="post" action="{{ url_for('RP03.assign') }}">
-        <input type="hidden" name="kind" value="{{ t.kind }}">
-        <input type="hidden" name="trip_id" value="{{ t.id }}">
-        <label>Berth
-            <select name="berth_id">
-                <option value="">— none —</option>
-                {% for b in board.berths %}
-                <option value="{{ b.id }}" {% if b.id == t.berth_id %}selected{% endif %}>{{ b.berth_name }}</option>
-                {% endfor %}
-            </select>
-        </label>
-        <label>Route
-            <select name="route_id">
-                <option value="">— none —</option>
-                {% for r in board.routes %}
-                <option value="{{ r.id }}" {% if r.id == t.route_id %}selected{% endif %}>{{ r.route_name }}</option>
-                {% endfor %}
-            </select>
-        </label>
-        <label>Priority
-            <input type="number" name="priority" min="1" step="1" placeholder="—" value="{{ t.priority or '' }}">
-        </label>
-        <label>Pin to slot
-            <input type="datetime-local" name="planned_at" step="{{ board.slot_secs }}"
-                   value="{{ t.eta.strftime('%Y-%m-%dT%H:%M') if t.pinned else '' }}">
-        </label>
-        <label>Remarks
-            <input type="text" name="remarks" maxlength="200" value="{{ t.remarks or '' }}">
-        </label>
-        <div class="assign-actions">
-            <button type="submit">Save</button>
-            <span class="muted">Leave the slot blank to follow the predicted ETA. Clear every
-                field to remove the plan.{% if t.planned_by %} Last set by {{ t.planned_by }}.{% endif %}</span>
-        </div>
-    </form>
-</details>
-{% endif %}
-{% endmacro %}
-
-{% macro chip(t, board, can_edit) %}
-<div class="chip {{ t.kind|lower }}{{ ' pinned' if t.pinned }}{{ ' arrived' if t.arrived_at }}">
-    <div class="chip-head" title="{{ t.name }} {{ t.trip_label }} | last stamped: {{ t.last_stage or 'nothing' }}{% if t.last_at %} at {{ t.last_at.strftime('%d-%m %H:%M') }}{% endif %}{% if t.eta_source == 'model' %} | tide + queue model{% elif t.leg_p50 %} | typically {{ t.leg_p50 }} h from there (n={{ t.leg_n }}){% endif %}{% if t.eta_p10 %} | window {{ t.eta_p10.strftime('%d-%m %H:%M') }} to {{ t.eta_p90.strftime('%d-%m %H:%M') }}{% endif %}">
-        <span class="chip-eta">{{ (t.arrived_at or t.eta).strftime('%H:%M') }}</span>
-        {% if t.arrived_at %}<span class="arr" title="Arrived, discharge not complete">ARRIVED</span>{% endif %}
-        {% if t.pinned %}<span class="pin" title="Pinned by a planner">PIN</span>{% endif %}
-        {% if t.missed_tide %}<span class="missed" title="Predicted time has passed with no arrival stamped. Moved to the next tide.">NEXT TIDE</span>{% endif %}
-        <span class="chip-name">{{ t.name }}</span>
-        {% if t.qty %}<span class="chip-qty">{{ '{:,.0f}'.format(t.qty) }} {{ t.uom }}</span>{% endif %}
-        {% if t.cargo %}<span class="chip-cargo">{{ t.cargo }}</span>{% endif %}
-        {% if t.via %}<span class="chip-via">ex {{ t.via }}</span>{% endif %}
-        {{ plan_badges(t) }}
-    </div>
-    {% if t.pinned and t.derived_eta %}
-    <div class="drift">predicted {{ t.derived_eta.strftime('%d-%m %H:%M') }}
-        ({{ '%+d' % t.drift_min }} min vs plan)</div>
-    {% endif %}
-    {{ assign_form(t, board, can_edit) }}
-</div>
-{% endmacro %}
-
-{% macro plain_row(t, when, note, board, can_edit) %}
-<div class="plain-row">
-    <span class="tag {{ t.kind|lower }}">{{ t.kind }}</span>
-    <b>{{ t.name }}</b>
-    {% if t.trip_label %}<span class="muted">{{ t.trip_label }}</span>{% endif %}
-    {% if t.qty %}<span>{{ '{:,.0f}'.format(t.qty) }} {{ t.uom }}</span>{% endif %}
-    {% if t.cargo %}<span>{{ t.cargo }}</span>{% endif %}
-    {% if t.via %}<span class="muted">ex {{ t.via }}</span>{% endif %}
-    {{ plan_badges(t) }}
-    <span class="when">{{ when }}</span>
-    <span class="muted">{{ note }}</span>
-    {{ assign_form(t, board, can_edit) }}
-</div>
-{% endmacro %}
-
 {% block head %}
+{{ g.gantt_css() }}
 <style>
     .page-header { display:flex; align-items:center; gap:12px; margin-bottom:6px; }
     .page-header h2 { margin:0; font-size:18px; color:var(--text-primary); }
@@ -98,180 +12,89 @@
                     font-size:11px; font-weight:700; letter-spacing:.5px; }
     .breadcrumb { font-size:11px; color:var(--text-secondary); margin-bottom:14px; }
     .breadcrumb a { color:#4a90d9; text-decoration:none; }
-    .breadcrumb a:hover { text-decoration:underline; }
-
     .summary { display:flex; flex-wrap:wrap; gap:8px; align-items:center;
-               margin-bottom:14px; font-size:12px; color:var(--text-secondary); }
+               margin-bottom:12px; font-size:12px; color:var(--text-secondary); }
     .pill { background:var(--bg-secondary); border:1px solid var(--border-color);
             border-radius:20px; padding:4px 12px; }
     .pill b { color:var(--text-primary); }
     .pill.warn b { color:#e53e3e; }
     .btn-refresh { margin-left:auto; background:#4a90d9; color:#fff; border:none;
-                   border-radius:4px; padding:6px 14px; font-size:12px; cursor:pointer;
-                   text-decoration:none; }
-
-    .cal { width:100%; border-collapse:collapse; table-layout:fixed;
-           border:1px solid var(--border-color); }
-    .cal th, .cal td { border:1px solid var(--border-color); vertical-align:top; }
-    .cal thead th { background:linear-gradient(180deg,#4a5568,#2d3748); color:#fff;
-                    font-size:12px; padding:8px; text-align:center; }
-    .cal thead th small { display:block; font-weight:400; opacity:.8; }
-    .cal .hour-col { width:104px; }
-    .cal td.hour { background:var(--bg-secondary); color:var(--text-secondary);
-                   font-size:11px; text-align:center; padding:7px 2px; white-space:nowrap; }
-    .cal td.slot { padding:3px; height:30px; }
-    .cal tr.quiet td { background:rgba(127,127,127,.04); color:var(--text-secondary);
-                       font-size:11px; font-style:italic; padding:5px 8px; height:auto; }
-    .cal tr.is-now td { box-shadow:inset 0 2px 0 #e53e3e; }
-    .cal tr.is-now td.hour { color:#e53e3e; font-weight:700; }
-    .cal tr:nth-child(even) td.slot { background:rgba(127,127,127,.05); }
-
-    .chip { font-size:11px; padding:4px 8px; margin:2px 0; border-radius:4px;
-            border-left:3px solid; background:var(--bg-secondary); color:var(--text-primary); }
-    .chip-head { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px; cursor:help; }
-    .chip.barge { border-left-color:#38a169; }
-    .chip.mbc   { border-left-color:#dd6b20; }
-    .chip.pinned { outline:1px dashed rgba(74,144,217,.7); }
-    .chip-eta   { font-weight:700; font-variant-numeric:tabular-nums; }
-    .chip-name  { font-weight:600; }
-    .chip-qty   { font-variant-numeric:tabular-nums; }
-    .chip-cargo, .chip-via { color:var(--text-secondary); }
-    .pin { font-size:9px; font-weight:700; letter-spacing:.5px; color:#fff;
-           background:#4a90d9; border-radius:3px; padding:0 4px; }
-    .missed { font-size:9px; font-weight:700; letter-spacing:.5px; color:#e53e3e;
-              border:1px solid #e53e3e; border-radius:3px; padding:0 4px; }
-    .chip.arrived { background:rgba(74,144,217,.14); }
-    .arr { font-size:9px; font-weight:700; letter-spacing:.5px; color:#fff;
-           background:#2b6cb0; border-radius:3px; padding:0 4px; }
-    .drift { font-size:10px; color:var(--text-secondary); margin-top:2px; }
-
-    /* planner assignments */
-    .asg { font-size:10px; font-weight:600; padding:1px 6px; border-radius:3px;
-           border:1px solid var(--border-color); background:var(--bg-primary);
-           color:var(--text-primary); white-space:nowrap; }
-    .asg.berth { border-color:#4a90d9; color:#4a90d9; }
-    .asg.route { border-color:#805ad5; color:#805ad5; }
-    .asg.prio  { border-color:#d69e2e; color:#d69e2e; font-variant-numeric:tabular-nums; }
-    .asg.clash { background:#e53e3e; border-color:#e53e3e; color:#fff; }
-
-    details.assign { margin-top:3px; }
-    details.assign > summary { font-size:10px; color:#4a90d9; cursor:pointer;
-                               list-style:none; width:max-content; }
-    details.assign > summary::marker { content:''; }
-    details.assign form { display:flex; flex-wrap:wrap; gap:8px; align-items:flex-end;
-                          margin-top:6px; padding:8px; border:1px solid var(--border-color);
-                          border-radius:4px; background:var(--bg-primary); }
-    details.assign label { display:flex; flex-direction:column; gap:2px; font-size:10px;
-                           color:var(--text-secondary); }
-    details.assign select, details.assign input { font-size:11px; padding:3px 5px;
-        border:1px solid var(--border-color); border-radius:3px;
-        background:var(--bg-secondary); color:var(--text-primary); }
-    details.assign input[name="priority"] { width:60px; }
-    details.assign .assign-actions { display:flex; align-items:center; gap:8px;
-                                     flex:1 1 100%; font-size:10px; }
-    details.assign button { background:#4a90d9; color:#fff; border:none; border-radius:3px;
-                            padding:5px 14px; font-size:11px; cursor:pointer; }
-
-    .section { margin-top:22px; }
-    .section h3 { font-size:13px; margin:0 0 4px; color:var(--text-primary); }
-    .section p.hint { font-size:11px; color:var(--text-secondary); margin:0 0 8px; }
-    .plain-row { display:flex; flex-wrap:wrap; gap:10px; align-items:baseline;
-                 font-size:12px; padding:5px 8px; border-bottom:1px solid var(--border-color); }
-    .plain-row .when { margin-left:auto; font-variant-numeric:tabular-nums; }
-    .tag { font-size:10px; font-weight:700; padding:1px 6px; border-radius:3px; color:#fff; }
-    .tag.barge { background:#38a169; }
-    .tag.mbc   { background:#dd6b20; }
-    .muted { color:var(--text-secondary); }
-
-    @media (max-width:700px) {
-        .cal, .cal tbody, .cal tr, .cal td { display:block; width:auto; }
-        .cal thead { display:none; }
-        .cal tr { border-bottom:1px solid var(--border-color); }
-        .cal td.slot:empty { display:none; }
-        .cal td.hour { text-align:left; font-weight:700; }
-        .plain-row .when { margin-left:0; }
-    }
+                   border-radius:4px; padding:6px 14px; font-size:12px; cursor:pointer; text-decoration:none; }
+    .share { margin-top:24px; border:1px solid var(--border-color); border-radius:6px; padding:12px;
+             background:var(--bg-secondary); font-size:12px; }
+    .share h3 { margin:0 0 6px; font-size:14px; color:var(--text-primary); }
+    .share table { width:100%; border-collapse:collapse; margin-top:8px; }
+    .share th, .share td { text-align:left; padding:5px 6px; border-top:1px solid var(--border-color); }
+    .share input { font-size:12px; padding:4px 6px; border:1px solid var(--border-color); border-radius:3px;
+                   background:var(--bg-primary); color:var(--text-primary); }
+    .share button { font-size:11px; padding:4px 10px; border:none; border-radius:3px; cursor:pointer;
+                    background:#4a90d9; color:#fff; }
+    .share button.off { background:#e53e3e; } .share button.on { background:#38a169; } .share button.sec { background:#718096; }
+    .secret { background:#fefcbf; border:1px solid #d69e2e; color:#744210; padding:8px 10px; border-radius:4px; margin:8px 0; }
+    .secret code { font-size:13px; font-weight:700; }
+    .err { color:#e53e3e; margin:6px 0; }
 </style>
 {% endblock %}
 
 {% block content %}
-{% set can_edit = permissions.can_edit %}
 <div class="page-header">
     <span class="module-badge">RP03</span>
     <h2>Arrival Planner</h2>
 </div>
 <div class="breadcrumb"><a href="/">Home</a> / Reports / Arrival Planner</div>
 
+{% set c = board.counts %}
 <div class="summary">
-    <span class="pill">Ops day from <b>{{ board.ops_start.strftime('%d-%m-%Y %H:%M') }}</b></span>
-    <span class="pill"><b>{{ board.inbound_count }}</b> arriving in the next 48 h</span>
-    {% if board.overdue %}<span class="pill warn"><b>{{ board.overdue|length }}</b> overdue</span>{% endif %}
-    {% if board.missed %}<span class="pill warn"><b>{{ board.missed }}</b> missed a tide</span>{% endif %}
-    {% if board.arrived %}<span class="pill"><b>{{ board.arrived|length }}</b> arrived today</span>{% endif %}
-    {% if board.clashes %}<span class="pill warn"><b>{{ board.clashes }}</b> berth clash{{ '' if board.clashes == 1 else 'es' }}</span>{% endif %}
+    <span class="pill"><b>{{ c.at_port }}</b> at port</span>
+    <span class="pill"><b>{{ c.next24 }}</b> arriving in 24 h</span>
+    <span class="pill"><b>{{ c.inbound }}</b> on the way</span>
+    {% if c.jaigarh %}<span class="pill" title="At or sailed from Jaigarh, no MBC01 document yet"><b>{{ c.jaigarh }}</b> from Jaigarh feed</span>{% endif %}
+    {% if c.overdue %}<span class="pill warn"><b>{{ c.overdue }}</b> overdue</span>{% endif %}
+    {% if c.missed %}<span class="pill warn"><b>{{ c.missed }}</b> missed a tide</span>{% endif %}
+    {% if c.clashes %}<span class="pill warn"><b>{{ c.clashes }}</b> berth clash{{ '' if c.clashes == 1 else 'es' }}</span>{% endif %}
     <span class="pill">as of {{ board.now.strftime('%d-%m-%Y %H:%M') }} IST</span>
     <a class="btn-refresh" href="{{ url_for('RP03.index') }}">Refresh</a>
 </div>
 
-<table class="cal">
-    <thead>
+{{ g.gantt(board, 'staff' if permissions.can_edit else 'view', url_for('RP03.assign')) }}
+
+{% if is_admin %}
+<div class="share" id="share">
+    <h3>Customer access</h3>
+    <div>The customer sees this same board and sets <b>route</b> and <b>priority</b> (berth stays with you). Share this link with the login ID and password:</div>
+    <div style="margin:6px 0;"><input type="text" readonly value="{{ share_link }}" style="width:420px;" onclick="this.select()">
+        <button type="button" class="sec" onclick="navigator.clipboard.writeText(this.previousElementSibling.value);this.textContent='Copied'">Copy link</button></div>
+    {% if share_secret %}<div class="secret">Login <code>{{ share_secret.username }}</code> &nbsp; password <code>{{ share_secret.password }}</code><br>
+        Copy it now: the password is not shown again.</div>{% endif %}
+    {% if share_error %}<div class="err">{{ share_error }}</div>{% endif %}
+    <form method="post" action="{{ url_for('RP03.share_create') }}" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+        <input name="username" placeholder="Login ID (e.g. dolvi.planning)" required maxlength="50">
+        <input name="label" placeholder="Who is it for (optional)" maxlength="100">
+        <input name="password" placeholder="Password (blank = generate)" minlength="8" autocomplete="new-password">
+        <button type="submit">Create login</button>
+    </form>
+    {% if share_users %}
+    <table>
+        <tr><th>Login ID</th><th>For</th><th>Status</th><th>Last login</th><th>Created</th><th></th></tr>
+        {% for u in share_users %}
         <tr>
-            <th class="hour-col">Hour</th>
-            {% for d in board.days %}
-            <th>{{ d.label }}
-                <small>{{ d.start.strftime('%a %d %b %H:%M') }} → {{ d.end.strftime('%a %d %b %H:%M') }}</small>
-            </th>
-            {% endfor %}
-        </tr>
-    </thead>
-    <tbody>
-        {% for row in board.rows %}
-        {% if row.empty %}
-        <tr class="quiet">
-            <td class="hour">{{ row.label }}</td>
-            <td colspan="{{ board.days|length }}">no arrivals
-                <span class="muted">({{ row.span }} × {{ board.slot_secs // 60 }} min)</span></td>
-        </tr>
-        {% else %}
-        <tr class="{{ 'is-now' if row.now }}">
-            <td class="hour">{{ row.label }}</td>
-            {% for day in board.days %}
-            <td class="slot">
-                {% for t in row.cells[loop.index0] %}{{ chip(t, board, can_edit) }}{% endfor %}
+            <td><b>{{ u.username }}</b></td><td>{{ u.label or '' }}</td>
+            <td>{{ 'Active' if u.is_active else 'Switched off' }}</td>
+            <td>{{ u.last_login_at.strftime('%d-%m-%Y %H:%M') if u.last_login_at else '—' }}{% if u.last_login_ip %} <span style="color:var(--text-secondary)">({{ u.last_login_ip }})</span>{% endif %}</td>
+            <td>{{ u.created_by or '' }} {{ u.created_at.strftime('%d-%m-%Y') }}</td>
+            <td style="white-space:nowrap;">
+                <form method="post" action="{{ url_for('RP03.share_active', user_id=u.id) }}" style="display:inline;">
+                    <input type="hidden" name="active" value="{{ '0' if u.is_active else '1' }}">
+                    <button class="{{ 'off' if u.is_active else 'on' }}">{{ 'Switch off' if u.is_active else 'Switch on' }}</button></form>
+                <form method="post" action="{{ url_for('RP03.share_password', user_id=u.id) }}" style="display:inline;"
+                      onsubmit="return confirm('Give {{ u.username }} a new password? The old one stops working.')">
+                    <input type="hidden" name="username" value="{{ u.username }}">
+                    <button class="sec">New password</button></form>
             </td>
-            {% endfor %}
         </tr>
-        {% endif %}
         {% endfor %}
-    </tbody>
-</table>
-
-{% if board.overdue %}
-<div class="section">
-    <h3>Overdue — ETA passed, arrival not stamped ({{ board.overdue|length }})</h3>
-    <p class="hint">Either running late or the arrival milestone has not been entered yet.</p>
-    {% for t in board.overdue %}
-        {{ plain_row(t, 'ETA was ' ~ t.eta.strftime('%d-%m %H:%M'), 'last: ' ~ t.last_stage ~ ' ' ~ t.last_at.strftime('%d-%m %H:%M'), board, can_edit) }}
-    {% endfor %}
-</div>
-{% endif %}
-
-{% if board.beyond %}
-<div class="section">
-    <h3>Beyond the board — ETA past tomorrow ({{ board.beyond|length }})</h3>
-    {% for t in board.beyond %}
-        {{ plain_row(t, t.eta.strftime('%d-%m %H:%M'), 'last: ' ~ t.last_stage, board, can_edit) }}
-    {% endfor %}
-</div>
-{% endif %}
-
-{% if board.unknown %}
-<div class="section">
-    <h3>No ETA yet ({{ board.unknown|length }})</h3>
-    <p class="hint">The trip's latest milestone has too few past voyages to average, so no arrival time is offered. Listed so the cargo is not lost.</p>
-    {% for t in board.unknown %}
-        {{ plain_row(t, t.sort_at.strftime('%d-%m %H:%M'), 'last: ' ~ (t.last_stage or 'nothing stamped'), board, can_edit) }}
-    {% endfor %}
+    </table>
+    {% endif %}
 </div>
 {% endif %}
 {% endblock %}
