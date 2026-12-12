@@ -113,10 +113,10 @@ LIVE_CARGO_QUERY = """
             )::text AS discharge_commenced,
 
             CASE
-                WHEN COALESCE(dp.unloading_commenced, elp.loading_commenced) IS NOT NULL
-                     AND COALESCE(dp.unloading_completed, elp.loading_completed) IS NULL
-                THEN 'InProgress'
-                ELSE COALESCE(dp.unloading_completed, elp.loading_completed)::text
+                WHEN COALESCE(dp.unloading_completed, elp.loading_completed) IS NOT NULL
+                 AND COALESCE(dp.unloading_completed, elp.loading_completed) <= (%(live_to)s::date + INTERVAL '6 hours')
+                THEN COALESCE(dp.unloading_completed, elp.loading_completed)::text
+                ELSE 'InProgress'
             END AS discharge_completed,
 
             'INDIA' AS flag,
@@ -143,14 +143,22 @@ LIVE_CARGO_QUERY = """
                     WHEN SUM(
                         CASE
                             WHEN NULLIF(TRIM(unloading_commenced), '') IS NOT NULL
-                             AND NULLIF(TRIM(unloading_completed), '') IS NULL
+                             AND (
+                                 NULLIF(TRIM(unloading_completed), '') IS NULL
+                                 OR NULLIF(TRIM(unloading_completed), '')::timestamp > (%(live_to)s::date + INTERVAL '6 hours')
+                             )
                             THEN 1
                             ELSE 0
                         END
                     ) > 0
                     THEN NULL
                     ELSE MAX(
-                        NULLIF(TRIM(unloading_completed), '')::timestamp
+                        CASE
+                            WHEN NULLIF(TRIM(unloading_completed), '') IS NOT NULL
+                             AND NULLIF(TRIM(unloading_completed), '')::timestamp <= (%(live_to)s::date + INTERVAL '6 hours')
+                            THEN NULLIF(TRIM(unloading_completed), '')::timestamp
+                            ELSE NULL
+                        END
                     )
                 END AS unloading_completed
 
@@ -171,14 +179,22 @@ LIVE_CARGO_QUERY = """
                     WHEN SUM(
                         CASE
                             WHEN NULLIF(TRIM(loading_commenced), '') IS NOT NULL
-                             AND NULLIF(TRIM(loading_completed), '') IS NULL
+                             AND (
+                                 NULLIF(TRIM(loading_completed), '') IS NULL
+                                 OR NULLIF(TRIM(loading_completed), '')::timestamp > (%(live_to)s::date + INTERVAL '6 hours')
+                             )
                             THEN 1
                             ELSE 0
                         END
                     ) > 0
                     THEN NULL
                     ELSE MAX(
-                        NULLIF(TRIM(loading_completed), '')::timestamp
+                        CASE
+                            WHEN NULLIF(TRIM(loading_completed), '') IS NOT NULL
+                             AND NULLIF(TRIM(loading_completed), '')::timestamp <= (%(live_to)s::date + INTERVAL '6 hours')
+                            THEN NULLIF(TRIM(loading_completed), '')::timestamp
+                            ELSE NULL
+                        END
                     )
                 END AS loading_completed
 
@@ -224,6 +240,13 @@ LIVE_CARGO_QUERY = """
 
             WHERE cd.bill_id IS NOT NULL
               AND il.bill_id = cd.bill_id
+              AND (
+                  NULLIF(TRIM(ih.invoice_date), '') IS NULL
+                  OR (
+                      LEFT(TRIM(ih.invoice_date), 10) ~ '^\\d{4}-\\d{2}-\\d{2}$'
+                      AND TO_DATE(LEFT(TRIM(ih.invoice_date), 10), 'YYYY-MM-DD') <= %(live_to)s::date
+                  )
+              )
         ) inv ON TRUE
 
         WHERE (
@@ -309,8 +332,27 @@ LIVE_CARGO_QUERY = """
             )::text AS discharge_commenced,
 
             CASE
-                WHEN COALESCE(la.last_discharge_completed, lvo.max_end, NULLIF(TRIM(lh.discharge_completed::text), '')::timestamp, va.last_anchorage_departure) IS NOT NULL
-                THEN COALESCE(la.last_discharge_completed, lvo.max_end, NULLIF(TRIM(lh.discharge_completed::text), '')::timestamp, va.last_anchorage_departure)::text
+                WHEN (
+                    CASE
+                        WHEN COALESCE(la.anch_count, 0) > 0
+                        THEN la.last_discharge_completed
+                        ELSE COALESCE(lvo.max_end, NULLIF(TRIM(lh.discharge_completed::text), '')::timestamp, va.last_anchorage_departure)
+                    END
+                ) IS NOT NULL
+                 AND (
+                    CASE
+                        WHEN COALESCE(la.anch_count, 0) > 0
+                        THEN la.last_discharge_completed
+                        ELSE COALESCE(lvo.max_end, NULLIF(TRIM(lh.discharge_completed::text), '')::timestamp, va.last_anchorage_departure)
+                    END
+                 ) <= (%(live_to)s::date + INTERVAL '6 hours')
+                THEN (
+                    CASE
+                        WHEN COALESCE(la.anch_count, 0) > 0
+                        THEN la.last_discharge_completed
+                        ELSE COALESCE(lvo.max_end, NULLIF(TRIM(lh.discharge_completed::text), '')::timestamp, va.last_anchorage_departure)
+                    END
+                )::text
                 ELSE 'InProgress'
             END AS discharge_completed,
 
@@ -328,6 +370,7 @@ LIVE_CARGO_QUERY = """
         LEFT JOIN (
             SELECT
                 ldud_id,
+                COUNT(*) AS anch_count,
 
                 MIN(discharge_started)
                     AS first_discharge_started,
@@ -336,14 +379,24 @@ LIVE_CARGO_QUERY = """
                     WHEN SUM(
                         CASE
                             WHEN discharge_started IS NOT NULL
-                             AND discharge_commenced IS NULL
+                             AND (
+                                 discharge_commenced IS NULL
+                                 OR discharge_commenced > (%(live_to)s::date + INTERVAL '6 hours')
+                             )
                             THEN 1
                             ELSE 0
                         END
                     ) > 0
                     THEN NULL
 
-                    ELSE MAX(discharge_commenced)
+                    ELSE MAX(
+                        CASE
+                            WHEN discharge_commenced IS NOT NULL
+                             AND discharge_commenced <= (%(live_to)s::date + INTERVAL '6 hours')
+                            THEN discharge_commenced
+                            ELSE NULL
+                        END
+                    )
 
                 END AS last_discharge_completed
 
@@ -433,6 +486,13 @@ LIVE_CARGO_QUERY = """
               AND LOWER(TRIM(ih.vessel_call_no)) =
                   LOWER(TRIM(vh.vcn_doc_num))
               AND COALESCE(ih.is_cancelled, 0) = 0
+              AND (
+                  NULLIF(TRIM(ih.invoice_date), '') IS NULL
+                  OR (
+                      LEFT(TRIM(ih.invoice_date), 10) ~ '^\\d{4}-\\d{2}-\\d{2}$'
+                      AND TO_DATE(LEFT(TRIM(ih.invoice_date), 10), 'YYYY-MM-DD') <= %(live_to)s::date
+                  )
+              )
         ) inv_mv ON TRUE
 
         WHERE (
@@ -483,6 +543,7 @@ LIVE_CARGO_QUERY = """
             lh.material_po_number,
             vc.customer_name,
             vh.importer_exporter_name,
+            la.anch_count,
             la.first_discharge_started,
             la.last_discharge_completed,
             lvo.min_start,
@@ -760,7 +821,10 @@ def _fetch_backdated_rows(cur, from_date, to_date):
             COALESCE(NULLIF(TRIM(consignee), ''), '-') AS consignee,
             ({commenced})::text AS discharge_commenced,
             CASE
-                WHEN ({commenced}) IS NOT NULL AND ({completed}) IS NULL
+                WHEN ({completed}) IS NOT NULL
+                 AND ({completed}) {upper_op} (%s::date + INTERVAL '6 hours')
+                    THEN ({completed})::text
+                WHEN ({commenced}) IS NOT NULL
                     THEN 'InProgress'
                 ELSE ({completed})::text
             END AS discharge_completed,
@@ -777,7 +841,8 @@ def _fetch_backdated_rows(cur, from_date, to_date):
              AND ({completed}) {upper_op} (%s::date + INTERVAL '6 hours'))
         ORDER BY ({commenced}) DESC NULLS LAST, id ASC
     """
-    cur.execute(sql, (start.isoformat(), end.isoformat(),
+    cur.execute(sql, (end.isoformat(),
+                      start.isoformat(), end.isoformat(),
                       start.isoformat(), end.isoformat()))
     rows = [dict(r) for r in cur.fetchall()]
     for row in rows:
