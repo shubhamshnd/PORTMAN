@@ -1837,7 +1837,7 @@ async function loadMbcApprovals() {
 }
 
 async function resetMbcApproval(id, docNum) {
-    if (!confirm(`Reset "${docNum}" back to Draft?\n\nThis will also permanently delete all Proof of Quantity documents uploaded for this MBC record.`)) return;
+    if (!confirm(`Reset "${docNum}" back to Draft?\n\nUnbilled MBC: all its Proof of Quantity documents are permanently deleted.\nBilled MBC: proof documents are kept; only line details (load/discharge port, cleaning, export) and blank header fields can be edited — customer and quantity stay fixed.`)) return;
     const res = await fetch('/admin/api/mbc/reset_approval', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
@@ -1846,7 +1846,8 @@ async function resetMbcApproval(id, docNum) {
     const data = await res.json();
     if (data.error) { alert(data.error); return; }
     const removed = data.docs_removed || 0;
-    if (removed > 0) alert(`MBC reset to Draft. ${removed} proof document(s) deleted.`);
+    if (data.billed) alert(`MBC reset to Draft (${data.billed}). Only line details can be edited; customer and quantity are fixed.`);
+    else if (removed > 0) alert(`MBC reset to Draft. ${removed} proof document(s) deleted.`);
     loadMbcApprovals();
 }
 

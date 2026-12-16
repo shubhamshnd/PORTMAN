@@ -118,6 +118,25 @@ def test_line_scope_refused_for_vcn():
     raise AssertionError('VCN line scope should be refused')
 
 
+def test_billed_mbc_reopened_for_line_details_only():
+    """Admin-reset billed MBC: line details open, customer details stay shut."""
+    from flask import Flask
+    from modules.MBC01 import views
+    orig = views._billed_state, views.model.get_doc_status, views._is_approver
+    try:
+        views._is_approver = lambda: False
+        views._billed_state = lambda _id: 'billed'
+        with Flask(__name__).app_context():
+            views.model.get_doc_status = lambda _id: 'Draft'           # after admin reset
+            assert views._check_editable(1, line_details=True) is None
+            assert views._check_editable(1)[1] == 403                  # customer details / delete
+            views.model.get_doc_status = lambda _id: 'Approved'        # not reset yet
+            assert views._check_editable(1, line_details=True)[1] == 403
+    finally:
+        views._billed_state, views.model.get_doc_status, views._is_approver = orig
+    assert views._same('100', 100.0) and views._same(None, '') and not views._same('A', 'B')
+
+
 if __name__ == '__main__':
     for name, fn in sorted(globals().items()):
         if name.startswith('test_'):

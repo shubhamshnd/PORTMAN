@@ -461,6 +461,16 @@ def get_doc_status(record_id):
     return row['doc_status'] if row else None
 
 
+def get_header_fields(record_id, cols):
+    """cols come from a fixed constant in views, never input."""
+    conn = get_db()
+    cur = get_cursor(conn)
+    cur.execute(f"SELECT {', '.join(cols)} FROM mbc_header WHERE id=%s", (record_id,))
+    row = cur.fetchone()
+    conn.close()
+    return dict(row) if row else dict.fromkeys(cols)
+
+
 def get_approval_eligibility(mbc_id):
     conn = get_db()
     cur = get_cursor(conn)

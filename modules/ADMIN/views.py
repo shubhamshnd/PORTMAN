@@ -831,25 +831,28 @@ def reset_mbc_approval():
     conn = get_db()
     cur = get_cursor(conn)
 
-    # Admin override stops at the billing line: reopening a billed MBC would let
-    # its customer or quantity be retyped under an already-issued bill.
+    # A billed/invoiced MBC may be reopened only to fill in missing line details:
+    # MBC01 keeps its customer details and header billing fields frozen
+    # (see _check_editable / _BILLED_FROZEN there), and its proof docs stay
+    # because they back the issued bill.
     from modules.FIN01 import model as fin_model
-    state = fin_model.source_lock_state(cur, 'MBC', mbc_id)
-    if state:
-        conn.close()
-        return jsonify({'error': fin_model.lock_message(state, 'MBC')}), 400
+    billed = fin_model.source_lock_state(cur, 'MBC', mbc_id)
 
-    cur.execute("SELECT COUNT(*) AS cnt FROM mbc_proof_documents WHERE mbc_id=%s", (mbc_id,))
-    doc_count = cur.fetchone()['cnt']
-    cur.execute("DELETE FROM mbc_proof_documents WHERE mbc_id=%s", (mbc_id,))
+    doc_count = 0
+    if not billed:
+        cur.execute("SELECT COUNT(*) AS cnt FROM mbc_proof_documents WHERE mbc_id=%s", (mbc_id,))
+        doc_count = cur.fetchone()['cnt']
+        cur.execute("DELETE FROM mbc_proof_documents WHERE mbc_id=%s", (mbc_id,))
 
     cur.execute("UPDATE mbc_header SET doc_status='Draft' WHERE id=%s", (mbc_id,))
+    comment = (f'Approval reset via Admin panel ({billed}: line details only; customer/quantity frozen)'
+               if billed else f'Approval reset via Admin panel; {doc_count} proof doc(s) removed')
     cur.execute("""INSERT INTO approval_log (module_code, record_id, action, comment, actioned_by)
-                   VALUES ('MBC01', %s, 'Reopened by Admin', 'Approval reset via Admin panel; %s proof doc(s) removed', %s)""",
-                (mbc_id, doc_count, session.get('username')))
+                   VALUES ('MBC01', %s, 'Reopened by Admin', %s, %s)""",
+                (mbc_id, comment, session.get('username')))
     conn.commit()
     conn.close()
-    return jsonify({'success': True, 'docs_removed': doc_count})
+    return jsonify({'success': True, 'docs_removed': doc_count, 'billed': billed})
 
 
 # ── SAP Inbound Tokens ────────────────────────────────────────────────────────

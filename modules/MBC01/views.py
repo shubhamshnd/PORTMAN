@@ -46,28 +46,55 @@ def _mbc_id_of(table, row_id):
     return row['mbc_id'] if row else None
 
 
-def _check_editable(mbc_id):
-    """Gate every MBC write. Returns an error response, or None when allowed.
-
-    Two locks, in order of severity:
-      billed / invoiced — nobody may change it, not even admin. The cargo has
-        left the operations desk; a retyped customer or quantity here silently
-        rewrites what a customer was already charged.
-      Approved — operations may not reopen it; an admin resets it from
-        Admin → MBC Approval, which is itself refused once billed.
-    """
-    if not mbc_id:
-        return None
+def _billed_state(mbc_id):
     from modules.FIN01 import model as fin_model
     conn = get_db()
     cur = get_cursor(conn)
     try:
-        state = fin_model.source_lock_state(cur, 'MBC', mbc_id)
+        return fin_model.source_lock_state(cur, 'MBC', mbc_id)
     finally:
         conn.close()
-    if state:
-        return jsonify({'error': fin_model.lock_message(state, 'MBC')}), 403
-    if model.get_doc_status(mbc_id) == 'Approved' and not _is_approver():
+
+
+# Header columns a bill depends on; never change once the MBC is billed.
+_BILLED_FROZEN = ('operation_type', 'doc_series', 'mbc_name', 'cargo_type',
+                  'cargo_name', 'bl_quantity', 'quantity_uom')
+
+
+def _same(a, b):
+    try:
+        return float(a) == float(b)
+    except (TypeError, ValueError):
+        return str(a or '').strip() == str(b or '').strip()
+
+
+def _check_editable(mbc_id, line_details=False):
+    """Gate every MBC write. Returns an error response, or None when allowed.
+
+    Two locks, in order of severity:
+      billed / invoiced — the customer details (customer + quantity) and the
+        header's billing fields never change: a retyped value here silently
+        rewrites what a customer was already charged. Only line details
+        (line_details=True: load/discharge port, cleaning, export lines and the
+        header's non-billing fields) may be filled in, and only after an admin
+        resets the approval from Admin → MBC Approval.
+      Approved — operations may not reopen it; an admin resets it from
+        Admin → MBC Approval.
+    """
+    if not mbc_id:
+        return None
+    from modules.FIN01 import model as fin_model
+    state = _billed_state(mbc_id)
+    status = model.get_doc_status(mbc_id)
+    if state and not (line_details and status != 'Approved'):
+        msg = fin_model.lock_message(state, 'MBC')
+        if line_details:
+            msg += (' To fill in missing line details, ask an admin to reset its approval '
+                    '(Admin → MBC Approval); customer and quantity stay fixed.')
+        else:
+            msg += ' Customer details and quantity can never change on a billed MBC.'
+        return jsonify({'error': msg}), 403
+    if status == 'Approved' and not _is_approver():
         return jsonify({'error': 'This MBC is Approved and locked for editing. '
                                  'Ask an admin to reset it from Admin → MBC Approval.'}), 403
     return None
@@ -107,9 +134,15 @@ def save():
         return jsonify({'error': 'No permission to edit'}), 403
 
     if not is_new:
-        blocked = _check_editable(data['id'])
+        blocked = _check_editable(data['id'], line_details=True)
         if blocked:
             return blocked
+        if _billed_state(data['id']):
+            current = model.get_header_fields(data['id'], _BILLED_FROZEN)
+            changed = [c for c in _BILLED_FROZEN if c in data and not _same(data[c], current[c])]
+            if changed:
+                return jsonify({'error': 'This MBC is billed — these fields cannot change: '
+                                         + ', '.join(changed)}), 403
         data['doc_status'] = ('Approved' if model.get_doc_status(data['id']) == 'Approved'
                               else 'Draft')
     else:
@@ -225,7 +258,7 @@ def save_load_port_line():
     if not perms.get('can_add') and not perms.get('can_edit'):
         return jsonify({'error': 'No permission'}), 403
     data = request.json
-    blocked = _check_editable(data.get('mbc_id') or _mbc_id_of('mbc_load_port_lines', data.get('id')))
+    blocked = _check_editable(data.get('mbc_id') or _mbc_id_of('mbc_load_port_lines', data.get('id')), line_details=True)
     if blocked:
         return blocked
     row_id = model.save_load_port_line(data)
@@ -237,7 +270,7 @@ def delete_load_port_line():
     perms = get_perms()
     if not perms.get('can_delete'):
         return jsonify({'error': 'No permission to delete'}), 403
-    blocked = _check_editable(_mbc_id_of('mbc_load_port_lines', request.json['id']))
+    blocked = _check_editable(_mbc_id_of('mbc_load_port_lines', request.json['id']), line_details=True)
     if blocked:
         return blocked
     model.delete_load_port_line(request.json['id'])
@@ -256,7 +289,7 @@ def save_discharge_port_line():
     if not perms.get('can_add') and not perms.get('can_edit'):
         return jsonify({'error': 'No permission'}), 403
     data = request.json
-    blocked = _check_editable(data.get('mbc_id') or _mbc_id_of('mbc_discharge_port_lines', data.get('id')))
+    blocked = _check_editable(data.get('mbc_id') or _mbc_id_of('mbc_discharge_port_lines', data.get('id')), line_details=True)
     if blocked:
         return blocked
     row_id = model.save_discharge_port_line(data)
@@ -268,7 +301,7 @@ def delete_discharge_port_line():
     perms = get_perms()
     if not perms.get('can_delete'):
         return jsonify({'error': 'No permission to delete'}), 403
-    blocked = _check_editable(_mbc_id_of('mbc_discharge_port_lines', request.json['id']))
+    blocked = _check_editable(_mbc_id_of('mbc_discharge_port_lines', request.json['id']), line_details=True)
     if blocked:
         return blocked
     model.delete_discharge_port_line(request.json['id'])
@@ -287,7 +320,7 @@ def save_cleaning_detail():
     if not perms.get('can_add') and not perms.get('can_edit'):
         return jsonify({'error': 'No permission'}), 403
     data = request.json
-    blocked = _check_editable(data.get('mbc_id') or _mbc_id_of('mbc_cleaning_details', data.get('id')))
+    blocked = _check_editable(data.get('mbc_id') or _mbc_id_of('mbc_cleaning_details', data.get('id')), line_details=True)
     if blocked:
         return blocked
     row_id = model.save_cleaning_detail(data)
@@ -299,7 +332,7 @@ def delete_cleaning_detail():
     perms = get_perms()
     if not perms.get('can_delete'):
         return jsonify({'error': 'No permission to delete'}), 403
-    blocked = _check_editable(_mbc_id_of('mbc_cleaning_details', request.json['id']))
+    blocked = _check_editable(_mbc_id_of('mbc_cleaning_details', request.json['id']), line_details=True)
     if blocked:
         return blocked
     model.delete_cleaning_detail(request.json['id'])
@@ -318,7 +351,7 @@ def save_export_load_port_line():
     if not perms.get('can_add') and not perms.get('can_edit'):
         return jsonify({'error': 'No permission'}), 403
     data = request.json
-    blocked = _check_editable(data.get('mbc_id') or _mbc_id_of('mbc_export_load_port_lines', data.get('id')))
+    blocked = _check_editable(data.get('mbc_id') or _mbc_id_of('mbc_export_load_port_lines', data.get('id')), line_details=True)
     if blocked:
         return blocked
     row_id = model.save_export_load_port_line(data)
@@ -330,7 +363,7 @@ def delete_export_load_port_line():
     perms = get_perms()
     if not perms.get('can_delete'):
         return jsonify({'error': 'No permission to delete'}), 403
-    blocked = _check_editable(_mbc_id_of('mbc_export_load_port_lines', request.json['id']))
+    blocked = _check_editable(_mbc_id_of('mbc_export_load_port_lines', request.json['id']), line_details=True)
     if blocked:
         return blocked
     model.delete_export_load_port_line(request.json['id'])
