@@ -7,6 +7,15 @@ from openpyxl.utils import get_column_letter
 from database import get_db, get_cursor
 
 
+def _safe_rollback(cur):
+    """Roll back an aborted SQL statement so subsequent queries on the cursor still run."""
+    try:
+        if cur and getattr(cur, 'connection', None):
+            cur.connection.rollback()
+    except Exception:
+        pass
+
+
 def _fetch_budget_targets(cur, financial_year='2026-2027'):
     """
     Fetch budget targets dynamically from financial_year_targets for the given financial year.
@@ -50,6 +59,7 @@ def _fetch_budget_targets(cur, financial_year='2026-2027'):
             result['Clinker/ Slag'][idx] = float(clink_val or 0) + float(slag_val or 0)
 
     except Exception as e:
+        _safe_rollback(cur)
         print(f"Error fetching financial_year_targets: {e}")
 
     return result
@@ -141,6 +151,7 @@ def _fetch_actual_handled(cur, fy_start_year=2026):
                 result[grp][idx] += qty
 
     except Exception as e:
+        _safe_rollback(cur)
         print(f"Error fetching actuals from lueu_lines: {e}")
 
     return result
@@ -240,6 +251,7 @@ def _fetch_wharfage_breakdown(cur, report_date, fy_start_year=2026):
             result.append((name, d, m, y, rate))
 
     except Exception as e:
+        _safe_rollback(cur)
         print(f"Error fetching wharfage breakdown: {e}")
         result = [(name, 0.0, 0.0, 0.0, rate) for name, _, rate in wharfage_specs]
 

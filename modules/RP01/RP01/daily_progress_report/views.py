@@ -16,10 +16,12 @@ from flask import Response
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 import io
 from datetime import datetime, date, timedelta
 from decimal import Decimal
 from flask import (
+    current_app,
     render_template,
     request,
     session,
@@ -3761,7 +3763,7 @@ def vessel_discharge_summary():
 #                             fill=yellow_fill, align=align)
 
 #         def data(row, col, val, align=center, span=1):
-#             c = ws.cell(row, col, val if val not in (None, '') else '')
+#             c = ws.cell(row, col, _clean_excel_val(val) if val not in (None, '') else '')
 #             c.font = data_font
 #             c.alignment = align
 #             c.fill = white_fill
@@ -7696,9 +7698,13 @@ def _build_mbc_discharge_sheet(wb, cur, report_date):
 def daily_progress_report_excel():
 
     if request.method == 'POST':
-        payload = request.get_json(silent=True) or {}
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            payload = {}
         report_date = payload.get('report_date')
-        barge_status_edits = payload.get('barge_status_edits', {}) or {}
+        barge_status_edits = payload.get('barge_status_edits')
+        if not isinstance(barge_status_edits, dict):
+            barge_status_edits = {}
     else:
         report_date = request.args.get('report_date')
         barge_status_edits = {}
@@ -7707,7 +7713,7 @@ def daily_progress_report_excel():
         return jsonify({
             "success": False,
             "message": "Report date required"
-        })
+        }), 400
 
     conn = get_db()
     cur = get_cursor(conn)
@@ -7760,6 +7766,11 @@ def daily_progress_report_excel():
             s = total_seconds % 60
             return f"{h}:{m:02d}:{s:02d}"
 
+        def _clean_excel_val(v):
+            if isinstance(v, str):
+                return ILLEGAL_CHARACTERS_RE.sub('', v)
+            return v
+
         def caption(row, col, text, span=1, font=caption_font, fill=white_fill, align=left):
             """Plain (non-highlighted) row/column caption."""
             if span > 1:
@@ -7774,7 +7785,7 @@ def daily_progress_report_excel():
                     pass
             elif isinstance(text, (float, Decimal)) and not isinstance(text, bool):
                 text = int(round(float(text)))
-            c = ws.cell(row, col, text if text not in (None, '') else '')
+            c = ws.cell(row, col, _clean_excel_val(text) if text not in (None, '') else '')
             c.font = font
             c.alignment = align
             c.fill = fill
@@ -7824,7 +7835,7 @@ def daily_progress_report_excel():
                         pass
                 elif isinstance(val, (float, Decimal)) and not isinstance(val, bool):
                     val = int(round(float(val)))
-            c = ws.cell(row, col, val if val not in (None, '') else '')
+            c = ws.cell(row, col, _clean_excel_val(val) if val not in (None, '') else '')
             c.font = data_font
             c.alignment = align
             c.fill = white_fill
@@ -8754,6 +8765,10 @@ def daily_progress_report_excel():
 
         remarks_row_no = None
 
+        mbc_edits = barge_status_edits.get('mbc')
+        if not isinstance(mbc_edits, dict):
+            mbc_edits = {}
+
         for label, key in barge_status_rows:
             caption(row_no, 1, label, span=2)
             for v in vessels:
@@ -8767,8 +8782,9 @@ def daily_progress_report_excel():
                     v_edits = (
                         barge_status_edits.get(str(v['id']))
                         or barge_status_edits.get(v['id'])
-                        or {}
                     )
+                    if not isinstance(v_edits, dict):
+                        v_edits = {}
                     if key in v_edits:
                         text = v_edits[key]
                     elif key is not None:
@@ -8783,16 +8799,16 @@ def daily_progress_report_excel():
             mbc_val = ''
             if key == 'at_jetty':
                 mbc_val = (
-                    barge_status_edits.get('mbc', {}).get(key)
+                    mbc_edits.get(key)
                     or ('\n'.join(mbc_under_discharge) if mbc_under_discharge else '')
                 )
             elif key == 'waiting_discharge':
                 mbc_val = (
-                    barge_status_edits.get('mbc', {}).get(key)
+                    mbc_edits.get(key)
                     or ('\n'.join(mbc_waiting_discharge) if mbc_waiting_discharge else '')
                 )
-            elif key in EDITABLE_BARGE_KEYS and barge_status_edits.get('mbc', {}).get(key):
-                mbc_val = barge_status_edits.get('mbc', {}).get(key)
+            elif key in EDITABLE_BARGE_KEYS and mbc_edits.get(key):
+                mbc_val = mbc_edits.get(key)
 
             data(row_no, empty_col, mbc_val, align=left, span=VESSEL_BLOCK_WIDTH)
 
@@ -9279,7 +9295,9 @@ def daily_progress_report_excel():
                     int(r['bl_quantity'] or 0), str_to_disp(r['vessel_arrival_port']),
                     str_to_disp(r['unloading_commenced']), str_to_disp(r['cleaning_commenced']),
                     str_to_disp(r['unloading_completed']),
-                    r['sailed_out_load_port'].strftime('%d-%m-%Y : %H:%M') if r['sailed_out_load_port'] else '',
+                    r['sailed_out_load_port'].strftime('%d-%m-%Y : %H:%M')
+                    if hasattr(r['sailed_out_load_port'], 'strftime')
+                    else str_to_disp(r['sailed_out_load_port']),
                 ]
                 for i, v2 in enumerate(vals_row):
                     data(curr_row, 1 + i, v2)
@@ -9741,6 +9759,7 @@ def daily_progress_report_excel():
     except Exception as e:
         import traceback
         traceback.print_exc()
+        current_app.logger.exception('DPR Excel export failed for report_date=%s', report_date)
         return jsonify({"success": False, "message": str(e)}), 500
 
     finally:

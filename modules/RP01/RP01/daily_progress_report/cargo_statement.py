@@ -14,6 +14,15 @@ from openpyxl.chart.text import RichText
 from openpyxl.drawing.text import RichTextProperties
 
 
+def _safe_rollback(cur):
+    """Roll back an aborted SQL statement so subsequent queries on the cursor still run."""
+    try:
+        if cur and getattr(cur, 'connection', None):
+            cur.connection.rollback()
+    except Exception:
+        pass
+
+
 def match_category_to_column(cargo_category, cargo_type, columns):
     """
     Dynamically find the column key for a given cargo_category and cargo_type
@@ -111,6 +120,7 @@ def fetch_live_cargo_data_from_july(cur, columns):
                     live_data[m] = {}
                 live_data[m][k] = live_data[m].get(k, 0) + float(r['qty'])
     except Exception as e:
+        _safe_rollback(cur)
         print("Error fetching live cargo data from lueu_lines:", e)
 
     # 2. Query mbc_header (for any MBC shipment not logged in lueu_lines)
@@ -142,6 +152,7 @@ def fetch_live_cargo_data_from_july(cur, columns):
                     live_data[m] = {}
                 live_data[m][k] = live_data[m].get(k, 0) + float(r['qty'])
     except Exception as e:
+        _safe_rollback(cur)
         print("Error fetching live cargo data from mbc_header:", e)
 
     return live_data
