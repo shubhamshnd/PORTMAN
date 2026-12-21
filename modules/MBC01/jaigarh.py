@@ -122,6 +122,27 @@ def _masters(cur):
 
 
 # ----------------------------------------------------------------------------
+# mbc_load_port_lines column -> RP03 column, where they differ
+RP03_COL = {'alongside_berth': 'lp_alongside_berth', 'loading_commenced': 'lp_loading_commenced',
+            'loading_completed': 'lp_loading_completed'}
+
+
+def load_port_times(d):
+    """MBC01 load-port line from one Jaigarh row. Sources (checked on INJGD1/26-27/1793):
+    ATA = anchored at Jaigarh; vessel tally BRTHNG_DT = all fast at berth, VSL_OPR_CMMNCMNT_DT /
+    VCD = loading commenced / completed; ATD = last line cast off; departure drafts = loaded drafts.
+    Jaigarh's ETA is the arrival AT Jaigarh, not MBC01's 'ETA at Gull Island', so eta stays blank.
+    Jaigarh has no mid draft."""
+    def draft(v):
+        n = _num(v)
+        return n if n > 0 else None
+    return {'arrived_load_port': _ts(d.get('ATA')), 'alongside_berth': _ts(d.get('AlongsideBerth')),
+            'loading_commenced': _ts(d.get('LoadingCommenced')),
+            'loading_completed': _ts(d.get('LoadingCompleted')),
+            'cast_off_load_port': _ts(d.get('ATD')),
+            'fwd_draft': draft(d.get('DraftFwd')), 'aft_draft': draft(d.get('DraftAft'))}
+
+
 def voyage_id(vcn):
     """Stable negative int for a not-yet-imported Jaigarh voyage, so RP03 can hold a plan
     (route / priority) for it in rp03_arrival_plan as ('MBC', voyage_id) until it becomes a
@@ -153,7 +174,8 @@ def rp03_rows():
     for r in feed:
         d = r['row_data']
         if r['mbc_id']:
-            times[r['mbc_id']] = {'arrived_load_port': _ts(d.get('ATA')), 'cast_off_load_port': _ts(d.get('ATD'))}
+            times[r['mbc_id']] = {RP03_COL.get(k, k): v for k, v in load_port_times(d).items()
+                                  if not k.endswith('_draft')}
         else:
             groups.setdefault(r['vcn_num'], []).append(r)
     rows = []
@@ -163,15 +185,15 @@ def rp03_rows():
         if not mbc['value']:
             continue
         cargo = [name_map.get(('cargo', r['cargo'])) or r['cargo'] for r in rs]
+        lp = load_port_times(d)
         rows.append({
             'id': voyage_id(vcn), 'mbc_name': mbc['value'], 'doc_num': vcn,
             'cargo_name': ', '.join(dict.fromkeys(cargo)),
             'bl_quantity': sum(_num(r['row_data'].get('LoadedMT')) for r in rs),
             'quantity_uom': 'MT', 'load_port': LOAD_PORT, 'operation_type': 'Import',
-            'arrived_load_port': _ts(d.get('ATA')), 'lp_alongside_berth': None,
-            # stockyard-log times are not berth loading times (they fall after ATD): left out
-            'lp_loading_commenced': None, 'lp_loading_completed': None,
-            'cast_off_load_port': _ts(d.get('ATD')),
+            'arrived_load_port': lp['arrived_load_port'], 'lp_alongside_berth': lp['alongside_berth'],
+            'lp_loading_commenced': lp['loading_commenced'], 'lp_loading_completed': lp['loading_completed'],
+            'cast_off_load_port': lp['cast_off_load_port'],
             'arrival_gull_island': None, 'departure_gull_island': None, 'vessel_arrival_port': None,
             'unloading_commenced': None, 'unloading_completed': None, 'vessel_unloading_berth': None,
             'jaigarh': True,
@@ -311,12 +333,9 @@ def import_vcn(vcn, mbc_name, picks, username, user_id=None, dry_run=False):
                     list(header.values()) + [header['doc_date']])
         mbc_id = cur.fetchone()['id']
         model.ensure_mbct(cur, mbc_id, {'user_id': user_id, 'username': username})
-        # ponytail: Jaigarh's stockyard log times are not berth loading times (they fall after ATD),
-        # so loading commenced/completed and alongside stay for the user to fill.
-        load_port = {'eta': _ts(d.get('ETA')), 'arrived_load_port': _ts(d.get('ATA')),
-                     'cast_off_load_port': _ts(d.get('ATD'))}
-        cur.execute('''INSERT INTO mbc_load_port_lines (mbc_id, eta, arrived_load_port, cast_off_load_port)
-                       VALUES (%s, %s, %s, %s)''', [mbc_id] + list(load_port.values()))
+        load_port = load_port_times(d)
+        cur.execute(f'''INSERT INTO mbc_load_port_lines (mbc_id, {', '.join(load_port)})
+                        VALUES (%s, {', '.join(['%s'] * len(load_port))})''', [mbc_id] + list(load_port.values()))
         for x in lines:
             cur.execute('''INSERT INTO mbc_customer_details (mbc_id, customer_name, cargo_name, quantity)
                            VALUES (%s, %s, %s, %s)''', [mbc_id, x['customer'], x['cargo'], x['qty']])

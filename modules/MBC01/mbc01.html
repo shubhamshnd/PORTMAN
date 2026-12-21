@@ -2427,7 +2427,7 @@ if (type === 'cleaning') {
         const doc = await jaigarhPost(jaigarhBody(i, true));
         if (!doc) return;
         const h = doc.header, lp = doc.load_port, box = document.getElementById(`jrev-${i}`).firstElementChild;
-        const kv = (k, v, src) => `<tr><td style="padding:2px 8px 2px 0;color:#4a5568;">${k}</td><td><b>${jEsc(v) || '<span style="color:#a0aec0;">— fill in later —</span>'}</b>${src ? ` <span style="color:#a0aec0;font-size:11px;">(${src})</span>` : ''}</td></tr>`;
+        const kv = (k, v, src) => `<tr><td style="padding:2px 8px 2px 0;color:#4a5568;">${k}</td><td><b>${jEsc(v) || '<span style="color:#a0aec0;">— fill in later —</span>'}</b>${v && src ? ` <span style="color:#a0aec0;font-size:11px;">(${src})</span>` : ''}</td></tr>`;
         box.querySelector('.j-preview').innerHTML = `<div style="border:2px solid #3182ce;border-radius:6px;padding:10px;background:white;">
             <div style="font-weight:700;margin-bottom:6px;">This MBC01 document will be created (Draft)</div>
             <div style="display:flex;gap:24px;flex-wrap:wrap;">
@@ -2435,15 +2435,17 @@ if (type === 'cleaning') {
                 ${kv('Operation', h.operation_type)}${kv('MBC Name', h.mbc_name, 'Portbird master')}${kv('Load Port', h.load_port)}
                 ${kv('Cargo Type / Name', h.cargo_type + ' / ' + h.cargo_name, 'largest cargo')}${kv('BL Quantity', jQty(h.bl_quantity) + ' ' + (h.quantity_uom || ''), 'Jaigarh, all cargo')}</table>
               <table style="font-size:12px;"><tr><td colspan="2" style="font-weight:600;">Load port times</td></tr>
-                ${kv('ETA', jDt(lp.eta), 'Jaigarh')}${kv('Arrived', jDt(lp.arrived_load_port), 'Jaigarh ATA')}
-                ${kv('Alongside', '')}${kv('Loading commenced', '')}${kv('Loading completed', '')}${kv('Cast off', jDt(lp.cast_off_load_port), 'Jaigarh ATD')}</table>
+                ${kv('Arrived', jDt(lp.arrived_load_port), 'Jaigarh ATA')}${kv('Alongside berth', jDt(lp.alongside_berth), 'all fast')}
+                ${kv('Loading commenced', jDt(lp.loading_commenced), 'Jaigarh tally')}${kv('Loading completed', jDt(lp.loading_completed), 'Jaigarh tally')}
+                ${kv('Cast off', jDt(lp.cast_off_load_port), 'Jaigarh ATD')}${kv('ETA at Gull Island', '')}
+                ${kv('Draft FWD / AFT', lp.fwd_draft ? lp.fwd_draft + ' / ' + (lp.aft_draft ?? '—') : '', 'sailing draft')}</table>
             </div>
             <table style="width:100%;font-size:12px;border-collapse:collapse;margin-top:8px;">
               <tr style="text-align:left;background:#edf2f7;"><th style="padding:4px;">Customer</th><th>Cargo</th><th>Quantity</th><th>BCG No.</th><th>Material PO</th></tr>
               ${doc.lines.map(l => `<tr style="border-top:1px solid #e2e8f0;"><td style="padding:4px;">${jEsc(l.customer)}</td><td>${jEsc(l.cargo)}</td><td>${jQty(l.qty)}</td>
                 <td style="color:#a0aec0;">fill in later</td><td style="color:#a0aec0;">fill in later</td></tr>`).join('')}
             </table>
-            <div style="font-size:11px;color:#718096;margin-top:6px;">Before approval you still add BCG No., Material PO, the proof of quantity and the loading times.</div></div>`;
+            <div style="font-size:11px;color:#718096;margin-top:6px;">Before approval you still add BCG No., Material PO and the proof of quantity. Times not yet recorded at Jaigarh are filled in later.</div></div>`;
         box.querySelector('.j-import').disabled = false;
     }
 
@@ -2454,7 +2456,7 @@ if (type === 'cleaning') {
         const doc = await jaigarhPost(jaigarhBody(i, false));
         if (!doc) { btn.disabled = false; return; }
         document.getElementById(`jrev-${i}`).remove();
-        document.getElementById(`jrow-${i}`).innerHTML = `<td colspan="5" style="padding:6px;color:#276749;">✓ ${jEsc(x.vessel)} imported as <b>${jEsc(doc.header.doc_num)}</b> (Draft). Add BCG No., Material PO, proof and loading times in its details.</td>`;
+        document.getElementById(`jrow-${i}`).innerHTML = `<td colspan="5" style="padding:6px;color:#276749;">✓ ${jEsc(x.vessel)} imported as <b>${jEsc(doc.header.doc_num)}</b> (Draft). Add BCG No., Material PO and proof in its details.</td>`;
         table.replaceData();
     }
 
