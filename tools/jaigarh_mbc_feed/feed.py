@@ -7,10 +7,12 @@ Re-sending the same voyages is safe: PORTMAN updates its staged copy until the v
 Setup (once):  pip install pyodbc ; copy .env.example to .env next to this file and fill it in.
 Run:           python feed.py            (push)
                python feed.py --dry-run  (query only, print what would be sent)
+               python feed.py --inspect INJGD1/26-27/1793  (list every table holding that voyage)
 Schedule:      Windows Task Scheduler, every 15 minutes:  python C:\\path\\to\\feed.py
 Exit code is 0 on success, 1 on any failure, so the scheduler's history shows failed runs.
 """
 import json
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -67,14 +69,52 @@ def jsonable(v):
     return v
 
 
-def fetch_rows(env):
+def connect(env):
     import pyodbc
     cs = (f"DRIVER={{{env.get('DB_DRIVER', 'ODBC Driver 18 for SQL Server')}}};"
           f"SERVER={env['DB_SERVER']},{env.get('DB_PORT', '1433')};DATABASE={env['DB_NAME']};"
           f"UID={env['DB_USER']};PWD={env['DB_PASSWORD']};Encrypt=yes;TrustServerCertificate=no;"
           "ApplicationIntent=ReadOnly;")
-    with pyodbc.connect(cs, timeout=30, readonly=True) as cn:   # timeout: login; cn.timeout: query
-        cn.timeout = 180
+    cn = pyodbc.connect(cs, timeout=30, readonly=True)   # timeout: login; cn.timeout: per query
+    cn.timeout = 180
+    return cn
+
+
+def inspect(env, vcn):
+    """Find where one voyage's berth times (alongside, loading commenced/completed), drafts and
+    documents live: every table with a VCN-like column, with its non-empty values for this voyage.
+    Read-only. Writes inspect_<vcn>.txt next to this script."""
+    import pyodbc
+    s = env.get("DB_SCHEMA", "IPORTMAN")
+    out = [f"Voyage {vcn}, schema {s}, {datetime.now():%Y-%m-%d %H:%M}"]
+    with connect(env) as cn:
+        cn.timeout = 60
+        cur = cn.cursor()
+        cur.execute("""SELECT TABLE_NAME, COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+                       WHERE TABLE_SCHEMA = ? AND (COLUMN_NAME LIKE '%VCN%' OR COLUMN_NAME = 'DOC_NO')
+                         AND DATA_TYPE IN ('varchar', 'nvarchar', 'char', 'nchar')
+                       ORDER BY TABLE_NAME""", s)
+        for table, col in cur.fetchall():
+            try:
+                cur.execute(f"SELECT TOP 3 * FROM [{s}].[{table}] WITH (NOLOCK) WHERE [{col}] = ?", vcn)
+                cols, rows = [c[0] for c in cur.description], cur.fetchall()
+            except pyodbc.Error as e:
+                out.append(f"\n## {table}: skipped ({str(e)[:100]})")
+                continue
+            if not rows:
+                continue
+            out.append(f"\n## {table}  (matched on {col}, first {len(rows)} row(s))")
+            for i, r in enumerate(rows):
+                for c, v in zip(cols, r):
+                    if v not in (None, "") and not isinstance(v, (bytes, bytearray)):
+                        out.append(f"  [{i}] {c} = {str(jsonable(v))[:120]}")
+    path = Path(__file__).with_name("inspect_" + re.sub(r"[^A-Za-z0-9]+", "_", vcn) + ".txt")
+    path.write_text("\n".join(out), encoding="utf-8")
+    print(f"{len([l for l in out if l.startswith(chr(10))])} tables mention {vcn}; written to {path}")
+
+
+def fetch_rows(env):
+    with connect(env) as cn:
         cur = cn.cursor()
         cur.execute(QUERY.format(s=env.get("DB_SCHEMA", "IPORTMAN")))
         cols = [c[0] for c in cur.description]
@@ -95,6 +135,8 @@ def push(env, rows):
 
 def main():
     env = load_env(Path(__file__).with_name(".env"))
+    if "--inspect" in sys.argv:
+        return inspect(env, sys.argv[sys.argv.index("--inspect") + 1])
     rows = fetch_rows(env)
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     if "--dry-run" in sys.argv:
