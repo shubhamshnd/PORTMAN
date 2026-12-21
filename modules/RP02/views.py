@@ -1,11 +1,16 @@
 import re
 from functools import wraps
-from flask import render_template, request, jsonify, session, redirect, url_for, Response, make_response
+from flask import render_template, request, jsonify, session, redirect, url_for, Response, make_response, send_file
 
 from database import get_user_permissions
 from . import bp
 from . import model
 from . import revenue
+from modules.RP01.RP01.cargo_report.views import (
+    fetch_cargo_report_rows,
+    format_cargo_report_json_rows,
+    build_cargo_report_excel,
+)
 
 from datetime import datetime, date
 
@@ -781,6 +786,96 @@ def cargo_report_rp02():
     resp.headers['Pragma'] = 'no-cache'
     resp.headers['Expires'] = '0'
     return resp
+
+
+@bp.route('/module/RP02/unbilled-report/', strict_slashes=False)
+@login_required
+def unbilled_report_index():
+    perms = get_perms()
+    if not perms.get('can_read'):
+        return render_template('no_access.html'), 403
+    resp = make_response(render_template(
+        'cargo_report/cargo_report.html',
+        username=session.get('username'),
+        module_code='RP02',
+        module_href='/module/RP02/',
+        report_title='Unbilled Report',
+        report_card_title='Unbilled Report',
+        api_url='/api/module/RP02/unbilled-report',
+        download_url='/api/module/RP02/unbilled-report/download/',
+        download_filename='Unbilled_Report.xlsx',
+        default_from_date='2026-04-01',
+        default_to_date=date.today().isoformat(),
+        auto_load=True,
+    ))
+    resp.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate'
+    resp.headers['Pragma'] = 'no-cache'
+    resp.headers['Expires'] = '0'
+    return resp
+
+
+@bp.route('/api/module/RP02/unbilled-report')
+@read_required
+def unbilled_report_data():
+    from_date = request.args.get('from_date')
+    to_date = request.args.get('to_date')
+
+    conn = get_db()
+    cur = get_cursor(conn)
+    try:
+        rows, range_error = fetch_cargo_report_rows(
+            cur, from_date, to_date, only_unbilled=True
+        )
+        if range_error:
+            return jsonify({'success': False, 'message': range_error}), 400
+        return jsonify({
+            'success': True,
+            'data': format_cargo_report_json_rows(rows),
+        })
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
+    finally:
+        cur.close()
+        conn.close()
+
+
+@bp.route('/api/module/RP02/unbilled-report/download/', strict_slashes=False)
+@read_required
+def unbilled_report_download():
+    from_date = request.args.get('from_date')
+    to_date = request.args.get('to_date')
+
+    if not from_date or not to_date:
+        return jsonify({
+            'success': False,
+            'message': 'from_date and to_date are required',
+        }), 400
+
+    conn = get_db()
+    cur = get_cursor(conn)
+    try:
+        rows, range_error = fetch_cargo_report_rows(
+            cur, from_date, to_date, only_unbilled=True
+        )
+        if range_error:
+            return jsonify({'success': False, 'message': range_error}), 400
+
+        output = build_cargo_report_excel(
+            rows,
+            title='Unbilled Report - JSW Dharamtar Port',
+            sheet_title='Unbilled Report',
+        )
+        return send_file(
+            output,
+            as_attachment=True,
+            download_name='Unbilled_Report.xlsx',
+            mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
+    finally:
+        cur.close()
+        conn.close()
 
 
 @bp.route('/api/module/RP02/revenue-backdated/template')
