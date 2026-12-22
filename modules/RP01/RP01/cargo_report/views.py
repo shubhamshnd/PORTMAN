@@ -1010,6 +1010,317 @@ def _split_dates(from_date, to_date):
     return bd_from, bd_to, live_from, live_to, None
 
 
+def _is_blank_invoice(invoice_number):
+    """Return True when a Cargo Handling row has no billed invoice number."""
+    val = str(invoice_number or '').strip().lower()
+    return val in ('', '-', 'na', 'n/a', 'null', 'none')
+
+
+def fetch_cargo_report_rows(cur, from_date, to_date, only_unbilled=False, debug=False):
+    """Fetch backdated + live Cargo Handling rows for a date range.
+
+    When `only_unbilled=True`, keeps only rows whose invoice number is blank
+    as of `to_date` (matching Cargo Handling's invoice lookup cutoff).
+    Returns `(rows, error_message)`.
+    """
+    bd_from, bd_to, live_from, live_to, range_error = _split_dates(
+        from_date, to_date
+    )
+    if range_error:
+        return None, range_error
+
+    rows = []
+
+    if bd_from and bd_to:
+        backdated_rows = _fetch_backdated_rows(
+            cur, bd_from.isoformat(), bd_to.isoformat()
+        )
+        rows.extend(backdated_rows)
+
+    if live_from and live_to:
+        if debug:
+            _debug_live_cargo_data(
+                cur,
+                live_from.isoformat(),
+                live_to.isoformat()
+            )
+
+        cur.execute(
+            LIVE_CARGO_QUERY,
+            {
+                'live_from': live_from.isoformat(),
+                'live_to': live_to.isoformat(),
+            }
+        )
+        rows.extend(cur.fetchall())
+
+    rows.sort(
+        key=lambda r: str(r.get('discharge_commenced') or ''),
+        reverse=True
+    )
+
+    if only_unbilled:
+        rows = [r for r in rows if _is_blank_invoice(r.get('invoice_number'))]
+
+    return rows, None
+
+
+def format_cargo_report_json_rows(rows):
+    """Convert raw Cargo Handling DB/backdated rows to the UI JSON schema."""
+    data = []
+    seen_actual_keys = set()
+
+    for row in rows:
+        header_key = _cargo_header_key(row)
+        raw_actual = _safe_number(row['actual_discharge'])
+
+        if header_key in seen_actual_keys:
+            actual_val = 0
+        else:
+            actual_val = raw_actual
+            seen_actual_keys.add(header_key)
+
+        data.append({
+            'id': row['id'],
+            'vessel_name': row['vessel_name'] or '-',
+            'vessel_type': row['vessel_type'] or '-',
+            'operation_type': row.get('operation_type') or '-',
+            'material_po': row['material_po'] or '-',
+            'cargo_type': row['cargo_type'] or '-',
+            'cargo_name': row['cargo_name'] or '-',
+            'bl_qty_mt': _safe_number(row['bl_qty_mt']),
+            'actual_discharge': actual_val,
+            'load_port': row['load_port'] or '-',
+            'consignee': row['consignee'] or '-',
+            'customer_detail_id': row['customer_detail_id'] or '-',
+            'discharge_commenced': (
+                datetime.fromisoformat(
+                    str(row['discharge_commenced'])
+                    .replace('\r', '')
+                    .replace('\n', '')
+                    .strip()
+                ).strftime('%d/%m/%Y %H:%M')
+                if row['discharge_commenced']
+                else '-'
+            ),
+            'discharge_completed': (
+                'InProgress'
+                if str(row['discharge_completed']).strip() == 'InProgress'
+                else datetime.fromisoformat(
+                    str(row['discharge_completed'])
+                    .replace('\r', '')
+                    .replace('\n', '')
+                    .strip()
+                ).strftime('%d/%m/%Y %H:%M')
+                if row['discharge_completed']
+                else 'InProgress'
+            ),
+            'flag': row['flag'] or '-',
+            'invoice_number': row['invoice_number'] or 'NA',
+            'status': row['status'] or '-',
+        })
+
+    return data
+
+
+def build_cargo_report_excel(
+    rows,
+    title='Cargo Handling details_JSW Dharamtar Port',
+    sheet_title='Cargo Handling Report'
+):
+    """Build the formatted Excel workbook for Cargo Handling / Unbilled reports."""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = sheet_title
+
+    thin = Side(style='thin', color='B8860B')
+    thick = Side(style='medium', color='B8860B')
+    bdr_thin = Border(left=thin, right=thin, top=thin, bottom=thin)
+    bdr_thick = Border(left=thick, right=thick, top=thick, bottom=thick)
+
+    fill_title = PatternFill('solid', fgColor='F4B942')
+    fill_header = PatternFill('solid', fgColor='E8E7B5')
+    fill_even = PatternFill('solid', fgColor='EBF3FB')
+    fill_odd = PatternFill('solid', fgColor='FFFFFF')
+    fill_total = PatternFill('solid', fgColor='FFFF00')
+
+    font_title = Font(name='Arial', bold=True, size=13, color='000000')
+    font_header = Font(name='Arial', bold=True, size=11, color='000000')
+    font_data = Font(name='Arial', size=11, color='344054')
+    font_total = Font(name='Arial', bold=True, size=11, color='000000')
+
+    align_ctr = Alignment(horizontal='center', vertical='center', wrap_text=True)
+    align_left = Alignment(horizontal='left', vertical='center', wrap_text=True)
+
+    headers = [
+        'Sr No',
+        'M.Vessel Name',
+        'MV/MBC',
+        'Material PO',
+        'Type',
+        'Cargo',
+        'B/L Qty.\n(MT)',
+        'Actual Discharge\n(MT)',
+        'Load Port',
+        'Discharge\nCommence',
+        'Discharge\nCompleted',
+        'Consignee /\nCustomer',
+        'Flag',
+        'Invoice No.',
+        'Status',
+    ]
+
+    col_widths = [7, 40, 9, 16, 9, 16, 12, 24, 20, 22, 22, 22, 18, 22, 14]
+    num_cols = len(headers)
+
+    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=num_cols)
+    title_cell = ws.cell(row=1, column=1)
+    title_cell.value = title
+    title_cell.font = font_title
+    title_cell.fill = fill_title
+    title_cell.alignment = align_ctr
+    title_cell.border = bdr_thick
+    ws.row_dimensions[1].height = 28
+
+    for col, (hdr, width) in enumerate(zip(headers, col_widths), start=1):
+        cell = ws.cell(row=2, column=col)
+        cell.value = hdr
+        cell.font = font_header
+        cell.fill = fill_header
+        cell.alignment = align_ctr
+        cell.border = bdr_thin
+        ws.column_dimensions[get_column_letter(col)].width = width
+    ws.row_dimensions[2].height = 32
+
+    total_qty = 0
+    total_actual = 0
+    data_start = 3
+    seen_actual_keys = set()
+    header_keys = []
+
+    for idx, row in enumerate(rows, start=1):
+        r = data_start + idx - 1
+        qty = _safe_number(row['bl_qty_mt'])
+        raw_actual = _safe_number(row['actual_discharge'])
+        header_key = _cargo_header_key(row)
+        header_keys.append(header_key)
+
+        if header_key in seen_actual_keys:
+            actual = 0
+        else:
+            actual = raw_actual
+            seen_actual_keys.add(header_key)
+
+        total_qty += qty
+        total_actual += actual
+        fill = fill_even if idx % 2 == 0 else fill_odd
+
+        values = [
+            idx,
+            row['vessel_name'] or '',
+            row['vessel_type'] or '',
+            row['material_po'] or '',
+            row['cargo_type'] or '',
+            row['cargo_name'] or '',
+            qty,
+            actual,
+            row['load_port'] or '',
+            (
+                datetime.fromisoformat(str(row['discharge_commenced'])).strftime('%d/%m/%Y %H:%M')
+                if row['discharge_commenced']
+                else ''
+            ),
+            (
+                'InProgress'
+                if str(row['discharge_completed']).strip() == 'InProgress'
+                else datetime.fromisoformat(
+                    str(row['discharge_completed']).replace('\r', '').replace('\n', '').strip()
+                ).strftime('%d/%m/%Y %H:%M')
+                if row['discharge_completed']
+                else ''
+            ),
+            row['consignee'] or '',
+            row['flag'] or '',
+            row['invoice_number'] or '',
+            row['status'] or '-',
+        ]
+
+        for col, val in enumerate(values, start=1):
+            cell = ws.cell(row=r, column=col)
+            cell.value = val
+            cell.font = font_data
+            cell.fill = fill
+            cell.border = bdr_thin
+            cell.alignment = align_ctr if col in [1, 3, 7, 8, 15] else align_left
+
+        ws.row_dimensions[r].height = 20
+
+    if rows:
+        merge_start = data_start
+        for row_no in range(data_start + 1, data_start + len(rows)):
+            prev_key = header_keys[row_no - 1 - data_start]
+            curr_key = header_keys[row_no - data_start]
+            if prev_key != curr_key:
+                if row_no - merge_start > 1:
+                    ws.merge_cells(
+                        start_row=merge_start,
+                        start_column=8,
+                        end_row=row_no - 1,
+                        end_column=8
+                    )
+                    ws.cell(row=merge_start, column=8).alignment = align_ctr
+                merge_start = row_no
+
+        last_row = data_start + len(rows) - 1
+        if last_row - merge_start >= 1:
+            ws.merge_cells(
+                start_row=merge_start,
+                start_column=8,
+                end_row=last_row,
+                end_column=8
+            )
+            ws.cell(row=merge_start, column=8).alignment = align_ctr
+
+    total_row = data_start + len(rows)
+    ws.merge_cells(start_row=total_row, start_column=5, end_row=total_row, end_column=6)
+
+    lbl = ws.cell(row=total_row, column=5)
+    lbl.value = 'Total'
+    lbl.font = font_total
+    lbl.fill = fill_header
+    lbl.alignment = align_ctr
+    lbl.border = bdr_thin
+
+    bl_cell = ws.cell(row=total_row, column=7)
+    bl_cell.value = total_qty
+    bl_cell.font = font_total
+    bl_cell.fill = fill_total
+    bl_cell.alignment = align_ctr
+    bl_cell.border = bdr_thin
+    bl_cell.number_format = '#,##0'
+
+    act_cell = ws.cell(row=total_row, column=8)
+    act_cell.value = total_actual
+    act_cell.font = font_total
+    act_cell.fill = fill_total
+    act_cell.alignment = align_ctr
+    act_cell.border = bdr_thin
+    act_cell.number_format = '#,##0'
+
+    for col in [1, 2, 3, 4, 9, 10, 11, 12, 13, 14, 15]:
+        c = ws.cell(row=total_row, column=col)
+        c.fill = fill_header
+        c.border = bdr_thin
+
+    ws.row_dimensions[total_row].height = 20
+    ws.freeze_panes = 'A3'
+
+    output = BytesIO()
+    wb.save(output)
+    output.seek(0)
+    return output
+
+
 # =========================================================
 # FETCH REPORT DATA
 # =========================================================
@@ -1025,194 +1336,16 @@ def get_cargo_report():
     cur  = get_cursor(conn)
 
     try:
-
-        query = LIVE_CARGO_QUERY
-
-
-        bd_from, bd_to, live_from, live_to, range_error = _split_dates(
-            from_date, to_date
+        rows, range_error = fetch_cargo_report_rows(
+            cur, from_date, to_date, only_unbilled=False, debug=True
         )
         if range_error:
             return jsonify({'success': False, 'message': range_error}), 400
 
-        rows = []
-
-        # ---------------------------------------------------------
-        # APRIL-JUNE 2026
-        # Read ONLY from rp02_cargo_handling_backdated.
-        # ---------------------------------------------------------
-        backdated_rows = []
-        if bd_from and bd_to:
-            backdated_rows = _fetch_backdated_rows(
-                cur, bd_from.isoformat(), bd_to.isoformat()
-            )
-            print(
-                "CARGO REPORT BACKDATED RANGE:",
-                bd_from, "->", bd_to,
-                "ROWS:", len(backdated_rows)
-            )
-            rows.extend(backdated_rows)
-
-        # ---------------------------------------------------------
-        # JULY 2026 ONWARD
-        # Use the ORIGINAL LIVE QUERY and ORIGINAL LIVE LOGIC.
-        # No new July-specific SQL filter is added here.
-        # ---------------------------------------------------------
-        live_rows = []
-        if live_from and live_to:
-            print("=" * 80)
-            print("CARGO REPORT LIVE RANGE")
-            print("LIVE FROM:", live_from)
-            print("LIVE TO  :", live_to)
-            print("=" * 80)
-
-            _debug_live_cargo_data(
-                cur,
-                live_from.isoformat(),
-                live_to.isoformat()
-            )
-
-            cur.execute(
-                query,
-                {
-                    'live_from': live_from.isoformat(),
-                    'live_to': live_to.isoformat(),
-                }
-            )
-            live_rows = cur.fetchall()
-
-            print("LIVE QUERY ROW COUNT:", len(live_rows))
-            if live_rows:
-                print("FIRST LIVE ROW:", live_rows[0])
-                print("LAST LIVE ROW :", live_rows[-1])
-            else:
-                print("!!! LIVE QUERY RETURNED ZERO ROWS !!!")
-
-            rows.extend(live_rows)
-
-        print("FINAL CARGO REPORT ROW COUNT:", len(rows))
-        print("=" * 80)
-
-        rows.sort(
-            key=lambda r: str(r.get('discharge_commenced') or ''),
-            reverse=True
-        )
-
-        data = []
-
-        seen_actual_keys = set()
-
-
-        for row in rows:
-
-            header_key = _cargo_header_key(row)
-
-
-            raw_actual = (
-                _safe_number(row['actual_discharge'])
-            )
-
-
-            if header_key in seen_actual_keys:
-
-                actual_val = 0
-
-            else:
-
-                actual_val = raw_actual
-                seen_actual_keys.add(header_key)
-
-
-            data.append({
-
-                'id':
-                    row['id'],
-
-                'vessel_name':
-                    row['vessel_name'] or '-',
-
-                'vessel_type':
-                    row['vessel_type'] or '-',
-
-                'operation_type':
-                    row.get('operation_type') or '-',
-
-                'material_po':
-                    row['material_po'] or '-',
-
-                'cargo_type':
-                    row['cargo_type'] or '-',
-
-                'cargo_name':
-                    row['cargo_name'] or '-',
-
-                'bl_qty_mt':
-                    _safe_number(row['bl_qty_mt']),
-
-                'actual_discharge':
-                    actual_val,
-
-                'load_port':
-                    row['load_port'] or '-',
-
-                'consignee':
-                    row['consignee'] or '-',
-
-                'customer_detail_id':
-                    row['customer_detail_id'] or '-',
-
-                'discharge_commenced':
-                    datetime.fromisoformat(
-                        str(
-                            row['discharge_commenced']
-                        )
-                        .replace('\r', '')
-                        .replace('\n', '')
-                        .strip()
-                    ).strftime(
-                        '%d/%m/%Y %H:%M'
-                    )
-                    if row['discharge_commenced']
-                    else '-',
-
-                'discharge_completed':
-                    'InProgress'
-                    if str(
-                        row['discharge_completed']
-                    ).strip() == 'InProgress'
-
-                    else datetime.fromisoformat(
-                        str(
-                            row['discharge_completed']
-                        )
-                        .replace('\r', '')
-                        .replace('\n', '')
-                        .strip()
-                    ).strftime(
-                        '%d/%m/%Y %H:%M'
-                    )
-                    if row['discharge_completed']
-                    else 'InProgress',
-
-                'flag':
-                    row['flag'] or '-',
-
-                # Invoice number is now resolved from the exact
-                # Material PO -> bill_id -> invoice_lines -> invoice_header
-                # relationship for MBC records.
-                'invoice_number':
-                    row['invoice_number'] or 'NA',
-
-                'status':
-                    row['status'] or '-',
-            })
-
-
         return jsonify({
             'success': True,
-            'data': data
+            'data': format_cargo_report_json_rows(rows)
         })
-
 
     except Exception as e:
 
@@ -1225,7 +1358,6 @@ def get_cargo_report():
             'success': False,
             'message': str(e)
         }), 500
-
 
     finally:
 
@@ -1322,668 +1454,20 @@ def download_cargo_handling_report():
     cur  = get_cursor(conn)
 
     try:
-
-        query = LIVE_CARGO_QUERY
-
-
-
-
-        bd_from, bd_to, live_from, live_to, range_error = _split_dates(
-            from_date, to_date
+        rows, range_error = fetch_cargo_report_rows(
+            cur, from_date, to_date, only_unbilled=False
         )
         if range_error:
             return jsonify({'success': False, 'message': range_error}), 400
 
-        rows = []
-
-        # ---------------------------------------------------------
-        # APRIL-JUNE 2026 -> BACKDATED TABLE
-        # ---------------------------------------------------------
-        if bd_from and bd_to:
-            backdated_rows = _fetch_backdated_rows(
-                cur, bd_from.isoformat(), bd_to.isoformat()
-            )
-            print(
-                "CARGO REPORT DOWNLOAD BACKDATED RANGE:",
-                bd_from, "->", bd_to,
-                "ROWS:", len(backdated_rows)
-            )
-            rows.extend(backdated_rows)
-
-        # ---------------------------------------------------------
-        # JULY 2026 ONWARD -> ORIGINAL LIVE QUERY
-        # ---------------------------------------------------------
-        if live_from and live_to:
-            print(
-                "CARGO REPORT DOWNLOAD LIVE RANGE:",
-                live_from, "->", live_to
-            )
-
-            cur.execute(
-                query,
-                {
-                    'live_from': live_from.isoformat(),
-                    'live_to': live_to.isoformat(),
-                }
-            )
-            live_rows = cur.fetchall()
-            print("CARGO REPORT DOWNLOAD LIVE ROW COUNT:", len(live_rows))
-            rows.extend(live_rows)
-
-        print("CARGO REPORT DOWNLOAD FINAL ROW COUNT:", len(rows))
-
-        rows.sort(
-            key=lambda r: str(r.get('discharge_commenced') or ''),
-            reverse=True
-        )
-
-
-
-
-        wb = Workbook()
-
-        ws = wb.active
-
-        ws.title = 'Cargo Handling Report'
-
-
-
-
-        thin = Side(
-            style='thin',
-            color='B8860B'
-        )
-
-        thick = Side(
-            style='medium',
-            color='B8860B'
-        )
-
-
-        bdr_thin = Border(
-            left=thin,
-            right=thin,
-            top=thin,
-            bottom=thin
-        )
-
-
-        bdr_thick = Border(
-            left=thick,
-            right=thick,
-            top=thick,
-            bottom=thick
-        )
-
-
-        fill_title = PatternFill(
-            'solid',
-            fgColor='F4B942'
-        )
-
-
-        fill_header = PatternFill(
-            'solid',
-            fgColor='E8E7B5'
-        )
-
-
-        fill_even = PatternFill(
-            'solid',
-            fgColor='EBF3FB'
-        )
-
-
-        fill_odd = PatternFill(
-            'solid',
-            fgColor='FFFFFF'
-        )
-
-
-        fill_total = PatternFill(
-            'solid',
-            fgColor='FFFF00'
-        )
-
-
-        font_title = Font(
-            name='Arial',
-            bold=True,
-            size=13,
-            color='000000'
-        )
-
-
-        font_header = Font(
-            name='Arial',
-            bold=True,
-            size=11,
-            color='000000'
-        )
-
-
-        font_data = Font(
-            name='Arial',
-            size=11,
-            color='344054'
-        )
-
-
-        font_total = Font(
-            name='Arial',
-            bold=True,
-            size=11,
-            color='000000'
-        )
-
-
-        align_ctr = Alignment(
-            horizontal='center',
-            vertical='center',
-            wrap_text=True
-        )
-
-
-        align_left = Alignment(
-            horizontal='left',
-            vertical='center',
-            wrap_text=True
-        )
-
-
-
-
-        headers = [
-
-            'Sr No',
-
-            'M.Vessel Name',
-
-            'MV/MBC',
-
-            'Material PO',
-
-            'Type',
-
-            'Cargo',
-
-            'B/L Qty.\n(MT)',
-
-            'Actual Discharge\n(MT)',
-
-            'Load Port',
-
-            'Discharge\nCommence',
-
-            'Discharge\nCompleted',
-
-            'Consignee /\nCustomer',
-
-            'Flag',
-
-            'Invoice No.',
-
-            'Status'
-
-        ]
-
-
-        col_widths = [
-
-            7,
-            40,
-            9,
-            16,
-            9,
-            16,
-            12,
-            24,
-            20,
-            22,
-            22,
-            22,
-            18,
-            22,
-            14
-
-        ]
-
-
-        num_cols = len(headers)
-
-
-
-
-        ws.merge_cells(
-            start_row=1,
-            start_column=1,
-            end_row=1,
-            end_column=num_cols
-        )
-
-
-        title_cell = ws.cell(
-            row=1,
-            column=1
-        )
-
-
-        title_cell.value = (
-            'Cargo Handling details_JSW Dharamtar Port'
-        )
-
-
-        title_cell.font = font_title
-
-        title_cell.fill = fill_title
-
-        title_cell.alignment = align_ctr
-
-        title_cell.border = bdr_thick
-
-
-        ws.row_dimensions[1].height = 28
-
-
-
-
-        for col, (hdr, width) in enumerate(
-            zip(headers, col_widths),
-            start=1
-        ):
-
-            cell = ws.cell(
-                row=2,
-                column=col
-            )
-
-
-            cell.value = hdr
-
-            cell.font = font_header
-
-            cell.fill = fill_header
-
-            cell.alignment = align_ctr
-
-            cell.border = bdr_thin
-
-
-            ws.column_dimensions[
-                get_column_letter(col)
-            ].width = width
-
-
-        ws.row_dimensions[2].height = 32
-
-
-
-
-        total_qty = 0
-
-        total_actual = 0
-
-        data_start = 3
-
-
-        seen_actual_keys = set()
-
-        header_keys = []
-
-
-        for idx, row in enumerate(
-            rows,
-            start=1
-        ):
-
-            r = data_start + idx - 1
-
-
-            qty = (
-                _safe_number(row['bl_qty_mt'])
-            )
-
-
-            raw_actual = (
-                _safe_number(row['actual_discharge'])
-            )
-
-
-            header_key = _cargo_header_key(row)
-
-
-            header_keys.append(
-                header_key
-            )
-
-
-            if header_key in seen_actual_keys:
-
-                actual = 0
-
-            else:
-
-                actual = raw_actual
-
-                seen_actual_keys.add(
-                    header_key
-                )
-
-
-            total_qty += qty
-
-            total_actual += actual
-
-
-            fill = (
-                fill_even
-                if idx % 2 == 0
-                else fill_odd
-            )
-
-
-            values = [
-
-                idx,
-
-                row['vessel_name'] or '',
-
-                row['vessel_type'] or '',
-
-                row['material_po'] or '',
-
-                row['cargo_type'] or '',
-
-                row['cargo_name'] or '',
-
-                qty,
-
-                actual,
-
-                row['load_port'] or '',
-
-
-                (
-                    datetime.fromisoformat(
-                        str(
-                            row['discharge_commenced']
-                        )
-                    ).strftime(
-                        '%d/%m/%Y %H:%M'
-                    )
-                    if row['discharge_commenced']
-                    else ''
-                ),
-
-
-                (
-                    'InProgress'
-
-                    if str(
-                        row['discharge_completed']
-                    ).strip() == 'InProgress'
-
-                    else datetime.fromisoformat(
-                        str(
-                            row['discharge_completed']
-                        )
-                        .replace('\r', '')
-                        .replace('\n', '')
-                        .strip()
-                    ).strftime(
-                        '%d/%m/%Y %H:%M'
-                    )
-
-                    if row['discharge_completed']
-
-                    else ''
-                ),
-
-
-                row['consignee'] or '',
-
-                row['flag'] or '',
-
-                row['invoice_number'] or '',
-
-                row['status'] or '-'
-
-            ]
-
-
-            for col, val in enumerate(
-                values,
-                start=1
-            ):
-
-                cell = ws.cell(
-                    row=r,
-                    column=col
-                )
-
-
-                cell.value = val
-
-                cell.font = font_data
-
-                cell.fill = fill
-
-                cell.border = bdr_thin
-
-
-                cell.alignment = (
-                    align_ctr
-                    if col in [
-                        1,
-                        3,
-                        7,
-                        8,
-                        15
-                    ]
-                    else align_left
-                )
-
-
-            ws.row_dimensions[r].height = 20
-
-
-
-
-        if rows:
-
-            merge_start = data_start
-
-
-            for row_no in range(
-                data_start + 1,
-                data_start + len(rows)
-            ):
-
-                prev_key = header_keys[
-                    row_no - 1 - data_start
-                ]
-
-
-                curr_key = header_keys[
-                    row_no - data_start
-                ]
-
-
-                if prev_key != curr_key:
-
-                    if row_no - merge_start > 1:
-
-                        ws.merge_cells(
-                            start_row=merge_start,
-                            start_column=8,
-                            end_row=row_no - 1,
-                            end_column=8
-                        )
-
-
-                        ws.cell(
-                            row=merge_start,
-                            column=8
-                        ).alignment = align_ctr
-
-
-                    merge_start = row_no
-
-
-            last_row = (
-                data_start +
-                len(rows) -
-                1
-            )
-
-
-            if last_row - merge_start >= 1:
-
-                ws.merge_cells(
-                    start_row=merge_start,
-                    start_column=8,
-                    end_row=last_row,
-                    end_column=8
-                )
-
-
-                ws.cell(
-                    row=merge_start,
-                    column=8
-                ).alignment = align_ctr
-
-
-
-
-        total_row = (
-            data_start +
-            len(rows)
-        )
-
-
-        ws.merge_cells(
-            start_row=total_row,
-            start_column=5,
-            end_row=total_row,
-            end_column=6
-        )
-
-
-        lbl = ws.cell(
-            row=total_row,
-            column=5
-        )
-
-
-        lbl.value = 'Total'
-
-        lbl.font = font_total
-
-        lbl.fill = fill_header
-
-        lbl.alignment = align_ctr
-
-        lbl.border = bdr_thin
-
-
-        bl_cell = ws.cell(
-            row=total_row,
-            column=7
-        )
-
-
-        bl_cell.value = total_qty
-
-        bl_cell.font = font_total
-
-        bl_cell.fill = fill_total
-
-        bl_cell.alignment = align_ctr
-
-        bl_cell.border = bdr_thin
-
-        bl_cell.number_format = '#,##0'
-
-
-        act_cell = ws.cell(
-            row=total_row,
-            column=8
-        )
-
-
-        act_cell.value = total_actual
-
-        act_cell.font = font_total
-
-        act_cell.fill = fill_total
-
-        act_cell.alignment = align_ctr
-
-        act_cell.border = bdr_thin
-
-        act_cell.number_format = '#,##0'
-
-
-
-
-        for col in [
-            1,
-            2,
-            3,
-            4,
-            9,
-            10,
-            11,
-            12,
-            13,
-            14,
-            15
-        ]:
-
-            c = ws.cell(
-                row=total_row,
-                column=col
-            )
-
-
-            c.fill = fill_header
-
-            c.border = bdr_thin
-
-
-        ws.row_dimensions[
-            total_row
-        ].height = 20
-
-
-
-
-        ws.freeze_panes = 'A3'
-
-
-
-
-        output = BytesIO()
-
-        wb.save(output)
-
-        output.seek(0)
-
+        output = build_cargo_report_excel(rows)
 
         return send_file(
-
             output,
-
             as_attachment=True,
-
-            download_name=
-                'Cargo_Handling_Report.xlsx',
-
-            mimetype=
-                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-
+            download_name='Cargo_Handling_Report.xlsx',
+            mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
         )
-
 
     except Exception as e:
 
@@ -1992,18 +1476,12 @@ def download_cargo_handling_report():
             str(e)
         )
 
-
         return jsonify({
-
             'success': False,
-
             'message': str(e)
-
         }), 500
-
 
     finally:
 
         cur.close()
-
         conn.close()

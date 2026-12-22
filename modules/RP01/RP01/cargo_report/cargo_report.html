@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}Cargo Handling - {{ module_code|default('RP01') }}{% endblock %}
+{% block title %}{{ report_title|default('Cargo Handling') }} - {{ module_code|default('RP01') }}{% endblock %}
 
 {% block head %}
 <!-- WebDataRocks pivot table -->
@@ -439,11 +439,11 @@
 {% block content %}
 
 <div class="page-header">
-    <h2>Cargo Handling</h2>
+    <h2>{{ report_title|default('Cargo Handling') }}</h2>
     <span class="module-badge">{{ module_code|default('RP01') }}</span>
 </div>
 <div class="breadcrumb">
-    <a href="{{ module_href|default('/module/RP01/') }}">Reports</a> &rsaquo; Cargo Handling
+    <a href="{{ module_href|default('/module/RP01/') }}">Reports</a> &rsaquo; {{ report_title|default('Cargo Handling') }}
 </div>
 
 <!-- <div class="report-page"> -->
@@ -481,7 +481,7 @@
                 FROM DATE
             </label>
 
-            <input type="date" id="from-date" class="form-control" style="
+            <input type="date" id="from-date" class="form-control" value="{{ default_from_date|default('') }}" style="
                     width:160px;
                     height:38px;
                     border:1px solid #d0d5dd;
@@ -504,7 +504,7 @@
                 TO DATE
             </label>
 
-            <input type="date" id="to-date" class="form-control" style="
+            <input type="date" id="to-date" class="form-control" value="{{ default_to_date|default('') }}" style="
                     width:160px;
                     height:38px;
                     border:1px solid #d0d5dd;
@@ -582,7 +582,7 @@
         font-weight:700;
         color:#344054;
     ">
-        Cargo Handling Report
+        {{ report_card_title|default('Cargo Handling Report') }}
     </div>
 
     <!-- Table -->
@@ -691,6 +691,39 @@
 <script src="https://cdn.datatables.net/1.13.8/js/jquery.dataTables.min.js"></script>
 
 <script>
+{% if module_code == 'RP02' %}
+try { addToRecent('RP02', 'Finance Reports'); } catch(e) {}
+{% endif %}
+
+const CARGO_API_URL = {{ api_url|default('/api/cargo-report')|tojson }};
+const CARGO_DOWNLOAD_URL = {{ download_url|default('/api/module/RP01/cargo-report/download/')|tojson }};
+const CARGO_DOWNLOAD_FILENAME = {{ download_filename|default('Cargo_Handling_Report.xlsx')|tojson }};
+const CARGO_AUTO_LOAD = {{ 'true' if auto_load else 'false' }};
+
+async function loadCargoReport() {
+    const fromDate = $('#from-date').val();
+    const toDate = $('#to-date').val();
+
+    if (!validateDates(fromDate, toDate)) {
+        return;
+    }
+
+    try {
+        const response = await fetch(
+            `${CARGO_API_URL}?from_date=${encodeURIComponent(fromDate)}&to_date=${encodeURIComponent(toDate)}`
+        );
+
+        if (!response.ok) {
+            throw new Error(`HTTP error ${response.status}`);
+        }
+
+        const result = await response.json();
+        renderCargoTable(result.data || []);
+    } catch (error) {
+        console.error('Fetch Error:', error);
+        alert('Failed to fetch report data');
+    }
+}
 
 $(document).ready(function () {
 
@@ -705,46 +738,17 @@ $(document).ready(function () {
         }
     });
 
+    if (CARGO_AUTO_LOAD && $('#from-date').val() && $('#to-date').val()) {
+        loadCargoReport();
+    }
+
 });
 
 
     const BASE_URL = '/module/RP01';
 
 
-    $('#apply-filter-btn').on('click', async function () {
-
-        const fromDate = $('#from-date').val();
-        const toDate = $('#to-date').val();
-
-        // Validation
-        if (!validateDates(fromDate, toDate)) {
-            return;
-        }
-
-        try {
-
-            const response = await fetch(
-                `/api/cargo-report?from_date=${fromDate}&to_date=${toDate}`
-            );
-
-            if (!response.ok) {
-                throw new Error(`HTTP error ${response.status}`);
-            }
-
-            const result = await response.json();
-
-            console.log(result);
-
-            renderCargoTable(result.data || []);
-
-        } catch (error) {
-
-            console.error('Fetch Error:', error);
-            alert('Failed to fetch report data');
-
-        }
-
-    });
+    $('#apply-filter-btn').on('click', loadCargoReport);
 
     function renderCargoTable(data) {
         const table = $('#cargo-report-table').DataTable();
@@ -955,7 +959,7 @@ $(document).ready(function () {
         loader.addClass('show');
 
         fetch(
-            `/api/module/RP01/cargo-report/download/?from_date=${fromDate}&to_date=${toDate}`
+            `${CARGO_DOWNLOAD_URL}?from_date=${encodeURIComponent(fromDate)}&to_date=${encodeURIComponent(toDate)}`
         )
             .then(response => {
 
@@ -974,7 +978,7 @@ $(document).ready(function () {
                 const a = document.createElement('a');
 
                 a.href = url;
-                a.download = 'Cargo_Handling_Report.xlsx';
+                a.download = CARGO_DOWNLOAD_FILENAME;
 
                 document.body.appendChild(a);
                 a.click();
