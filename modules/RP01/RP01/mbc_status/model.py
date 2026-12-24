@@ -123,6 +123,56 @@ def get_mbc_status_overrides(report_date, conn=None):
             conn.close()
 
 
+def reconcile_mbc_status_overrides(report_date, live_rows, conn=None):
+    """Return active overrides for report_date and expire any whose live Daily Ops status changed."""
+    norm_date = normalize_report_date(report_date)
+    if not norm_date:
+        return {}
+
+    owns_conn = conn is None
+    if owns_conn:
+        conn = get_db()
+
+    try:
+        overrides = get_mbc_status_overrides(norm_date, conn=conn)
+        if not overrides or not live_rows:
+            return overrides
+
+        stale_keys = []
+        for row in live_rows:
+            base_name = (row.get("base_mbc_name") or extract_base_mbc_name(row.get("mbc_name"))).strip()
+            base_key = base_name.upper()
+            ov = overrides.get(base_key)
+            if not ov:
+                continue
+
+            orig_status = (ov.get("original_status") or "").strip().upper()
+            live_status = (row.get("mbc_status") or "").strip().upper()
+            if orig_status and live_status and orig_status != live_status:
+                stale_keys.append(base_key)
+
+        if stale_keys:
+            cur = get_cursor(conn)
+            cur.execute("""
+                DELETE FROM rp01_mbc_status_overrides
+                WHERE report_date = %s
+                  AND UPPER(TRIM(base_mbc_name)) = ANY(%s)
+            """, (norm_date, stale_keys))
+            conn.commit()
+            cur.close()
+            for key in stale_keys:
+                overrides.pop(key, None)
+
+        return overrides
+    except Exception:
+        if owns_conn:
+            conn.rollback()
+        raise
+    finally:
+        if owns_conn:
+            conn.close()
+
+
 def upsert_mbc_status_overrides(report_date, items, username=None):
     """Insert or update edited MBC status overrides for report_date."""
     norm_date = normalize_report_date(report_date)
@@ -171,7 +221,7 @@ def upsert_mbc_status_overrides(report_date, items, username=None):
                 DO UPDATE SET
                     mbc_name        = EXCLUDED.mbc_name,
                     mbc_status      = EXCLUDED.mbc_status,
-                    original_status = COALESCE(rp01_mbc_status_overrides.original_status, EXCLUDED.original_status),
+                    original_status = COALESCE(EXCLUDED.original_status, rp01_mbc_status_overrides.original_status),
                     updated_by      = EXCLUDED.updated_by,
                     updated_at      = NOW()
             """, (norm_date, base_name, mbc_name, new_status, orig_status, username))

@@ -509,7 +509,7 @@ async function saveChanges() {
         mbc_name: r.mbc_name,
         mbc_status: r._draft.trim(),
         auto_status: r.auto_status,
-        original_status: r.original_status || r.auto_status,
+        original_status: r.auto_status,
     }));
 
     const saveBtn = document.getElementById('saveAllBtn');
