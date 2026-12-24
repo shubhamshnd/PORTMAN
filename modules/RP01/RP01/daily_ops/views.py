@@ -1889,13 +1889,14 @@ def _fetch_mbc_cargo_handling(report_date):
     return day_rows, month_rows, year_rows
 
 
-def _fetch_mbc_status(report_date):
+def _fetch_mbc_status(report_date, apply_overrides=True):
 
     conn = get_db()
     cur = get_cursor(conn)
 
     cur.execute("""
         SELECT
+            TRIM(m.mbc_name) AS base_mbc_name,
 
             CASE
 
@@ -2033,7 +2034,17 @@ def _fetch_mbc_status(report_date):
         ORDER BY m.mbc_name
     """)
 
-    rows = cur.fetchall()
+    rows = [dict(r) for r in cur.fetchall()]
+
+    if apply_overrides and rows and report_date:
+        from ..mbc_status.model import get_mbc_status_overrides
+
+        overrides = get_mbc_status_overrides(report_date, conn=conn)
+        for row in rows:
+            base_key = (row.get("base_mbc_name") or "").strip().upper()
+            override = overrides.get(base_key)
+            if override and override.get("mbc_status"):
+                row["mbc_status"] = override["mbc_status"]
 
     cur.close()
     conn.close()

@@ -1,0 +1,620 @@
+{% extends "base.html" %}
+
+{% block title %}MBC Status — RP01{% endblock %}
+
+{% block head %}
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+<style>
+    .breadcrumb {
+        font-size: 11px;
+        color: var(--text-secondary);
+        margin-bottom: 14px;
+    }
+
+    .breadcrumb a {
+        color: #4a90d9;
+        text-decoration: none;
+    }
+
+    .breadcrumb a:hover {
+        text-decoration: underline;
+    }
+
+    .filter-bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        align-items: flex-end;
+        margin-bottom: 16px;
+        background: var(--bg-secondary);
+        border: 1px solid var(--border-color);
+        border-radius: 6px;
+        padding: 12px 16px;
+    }
+
+    .filter-group {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+    }
+
+    .filter-group label {
+        font-size: 10px;
+        font-weight: 600;
+        color: var(--text-secondary);
+        text-transform: uppercase;
+        letter-spacing: 0.4px;
+    }
+
+    .filter-group input {
+        padding: 5px 9px;
+        border: 1px solid var(--border-color);
+        border-radius: 4px;
+        font-size: 12px;
+        background: var(--bg-primary);
+        color: var(--text-primary);
+        height: 32px;
+    }
+
+    .filter-group input:focus {
+        outline: none;
+        border-color: #4a90d9;
+    }
+
+    .filter-btn {
+        padding: 0 16px;
+        height: 32px;
+        border: none;
+        border-radius: 4px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        transition: background 0.15s ease, opacity 0.15s ease;
+    }
+
+    .filter-btn:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+    }
+
+    .filter-btn.primary {
+        background: #2563eb;
+        color: #fff;
+    }
+
+    .filter-btn.primary:hover:not(:disabled) {
+        background: #1d4ed8;
+    }
+
+    .filter-btn.save {
+        background: #107c41;
+        color: #fff;
+    }
+
+    .filter-btn.save:hover:not(:disabled) {
+        background: #0b6a35;
+    }
+
+    .filter-btn.secondary {
+        background: #475569;
+        color: #fff;
+    }
+
+    .filter-btn.secondary:hover:not(:disabled) {
+        background: #334155;
+    }
+
+    .filter-btn.outline {
+        background: var(--bg-primary);
+        color: var(--text-primary);
+        border: 1px solid var(--border-color);
+    }
+
+    .filter-btn.outline:hover:not(:disabled) {
+        border-color: #dc2626;
+        color: #dc2626;
+    }
+
+    .summary-strip {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        align-items: center;
+        margin-bottom: 12px;
+    }
+
+    .summary-pill {
+        font-size: 11px;
+        font-weight: 600;
+        padding: 4px 10px;
+        border-radius: 999px;
+        border: 1px solid var(--border-color);
+        background: var(--bg-secondary);
+        color: var(--text-primary);
+    }
+
+    .summary-pill.edited {
+        background: #fef9c3;
+        border-color: #facc15;
+        color: #854d0e;
+    }
+
+    .summary-pill.unsaved {
+        background: #ffedd5;
+        border-color: #fb923c;
+        color: #9a3412;
+        display: none;
+    }
+
+    .table-wrap {
+        background: var(--bg-secondary);
+        border: 1px solid var(--border-color);
+        border-radius: 6px;
+        overflow-x: auto;
+    }
+
+    table.mbc-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12px;
+    }
+
+    table.mbc-table th {
+        background: #1e3a5f;
+        color: #fff;
+        font-weight: 600;
+        text-align: left;
+        padding: 10px 12px;
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.4px;
+        white-space: nowrap;
+    }
+
+    table.mbc-table td {
+        padding: 8px 12px;
+        border-top: 1px solid var(--border-color);
+        vertical-align: middle;
+        color: var(--text-primary);
+    }
+
+    table.mbc-table tr.row-edited td {
+        background: rgba(254, 249, 195, 0.35);
+    }
+
+    table.mbc-table tr.row-dirty td {
+        background: rgba(219, 234, 254, 0.45);
+    }
+
+    .status-input {
+        width: 100%;
+        min-width: 260px;
+        padding: 6px 10px;
+        border: 1px solid var(--border-color);
+        border-radius: 4px;
+        font-size: 12px;
+        font-weight: 500;
+        background: var(--bg-primary);
+        color: var(--text-primary);
+    }
+
+    .status-input:focus {
+        outline: none;
+        border-color: #2563eb;
+        box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
+    }
+
+    .status-input.is-dirty {
+        border-color: #2563eb;
+        background: #eff6ff;
+    }
+
+    .badge {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 10px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.3px;
+    }
+
+    .badge-live {
+        background: #e2e8f0;
+        color: #334155;
+    }
+
+    .badge-edited {
+        background: #fef08a;
+        color: #854d0e;
+    }
+
+    .row-reset-btn {
+        padding: 4px 10px;
+        font-size: 11px;
+        font-weight: 600;
+        border-radius: 4px;
+        border: 1px solid var(--border-color);
+        background: var(--bg-primary);
+        color: var(--text-secondary);
+        cursor: pointer;
+    }
+
+    .row-reset-btn:hover:not(:disabled) {
+        border-color: #dc2626;
+        color: #dc2626;
+    }
+
+    .row-reset-btn:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+    }
+
+    .meta-cell {
+        font-size: 11px;
+        color: var(--text-secondary);
+        white-space: nowrap;
+    }
+
+    .auto-status-cell {
+        font-size: 11px;
+        color: var(--text-secondary);
+    }
+
+    .empty-state {
+        text-align: center;
+        padding: 30px;
+        color: var(--text-secondary);
+        font-size: 12px;
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div class="header-left">
+        <span class="module-badge">RP01</span>
+        <h1>MBC Status</h1>
+    </div>
+</div>
+
+<div class="breadcrumb">
+    <a href="/">Home</a> &rsaquo;
+    <a href="/module/RP01/">RP01</a> &rsaquo;
+    MBC Status
+</div>
+
+<div class="filter-bar">
+    <div class="filter-group">
+        <label for="reportDate">Report Date</label>
+        <input type="date" id="reportDate" value="{{ today }}">
+    </div>
+    <button type="button" class="filter-btn primary" id="loadBtn" onclick="loadMbcStatus()">
+        Load Status
+    </button>
+    {% if permissions.can_edit or permissions.can_add %}
+    <button type="button" class="filter-btn save" id="saveAllBtn" onclick="saveChanges()" disabled>
+        Save Changes
+    </button>
+    <button type="button" class="filter-btn outline" id="resetAllBtn" onclick="resetAllForDate()" disabled>
+        Reset Date to Daily Ops
+    </button>
+    {% endif %}
+    <button type="button" class="filter-btn secondary" id="excelBtn" onclick="downloadExcel()">
+        Download Excel
+    </button>
+</div>
+
+<div class="summary-strip">
+    <span class="summary-pill" id="totalBadge">Total MBCs: 0</span>
+    <span class="summary-pill edited" id="editedBadge">Saved Overrides: 0</span>
+    <span class="summary-pill unsaved" id="unsavedBadge">Unsaved edits</span>
+</div>
+
+<datalist id="mbcStatusOptions"></datalist>
+
+<div class="table-wrap">
+    <table class="mbc-table">
+        <thead>
+            <tr>
+                <th style="width: 48px;">#</th>
+                <th>MBC Name</th>
+                <th>MBC Status (Editable)</th>
+                <th>Daily Ops Status</th>
+                <th>Source</th>
+                <th>Last Updated</th>
+                {% if permissions.can_edit or permissions.can_add %}
+                <th style="width: 90px; text-align: center;">Action</th>
+                {% endif %}
+            </tr>
+        </thead>
+        <tbody id="mbcTableBody">
+            <tr>
+                <td colspan="{% if permissions.can_edit or permissions.can_add %}7{% else %}6{% endif %}" class="empty-state">
+                    Loading MBC statuses...
+                </td>
+            </tr>
+        </tbody>
+    </table>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const CAN_EDIT = {{ 'true' if (permissions.can_edit or permissions.can_add) else 'false' }};
+let currentData = {
+    report_date: document.getElementById('reportDate').value,
+    rows: [],
+    statuses: [],
+};
+
+function escapeHtml(str) {
+    return String(str == null ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function populateStatusOptions(statuses) {
+    const dl = document.getElementById('mbcStatusOptions');
+    dl.innerHTML = (statuses || []).map(s => `<option value="${escapeHtml(s)}"></option>`).join('');
+}
+
+function getDirtyRows() {
+    return currentData.rows.filter(r => r._draft !== undefined && r._draft !== r.mbc_status);
+}
+
+function updateBadges() {
+    document.getElementById('totalBadge').textContent = `Total MBCs: ${currentData.rows.length}`;
+    const editedCount = currentData.rows.filter(r => r.is_edited).length;
+    document.getElementById('editedBadge').textContent = `Saved Overrides: ${editedCount}`;
+
+    const dirtyCount = getDirtyRows().length;
+    const unsavedBadge = document.getElementById('unsavedBadge');
+    if (dirtyCount > 0) {
+        unsavedBadge.style.display = 'inline-block';
+        unsavedBadge.textContent = `Unsaved edits: ${dirtyCount}`;
+    } else {
+        unsavedBadge.style.display = 'none';
+    }
+
+    if (CAN_EDIT) {
+        const saveBtn = document.getElementById('saveAllBtn');
+        const resetAllBtn = document.getElementById('resetAllBtn');
+        if (saveBtn) saveBtn.disabled = dirtyCount === 0;
+        if (resetAllBtn) resetAllBtn.disabled = editedCount === 0;
+    }
+}
+
+function renderTable() {
+    const tbody = document.getElementById('mbcTableBody');
+    const colSpan = CAN_EDIT ? 7 : 6;
+
+    if (!currentData.rows || currentData.rows.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="${colSpan}" class="empty-state">No MBC records found for this date.</td></tr>`;
+        updateBadges();
+        return;
+    }
+
+    tbody.innerHTML = currentData.rows.map((row, idx) => {
+        const currentVal = row._draft !== undefined ? row._draft : row.mbc_status;
+        const isDirty = row._draft !== undefined && row._draft !== row.mbc_status;
+        const rowClass = isDirty ? 'row-dirty' : (row.is_edited ? 'row-edited' : '');
+        const sourceBadge = row.is_edited
+            ? '<span class="badge badge-edited">Edited</span>'
+            : '<span class="badge badge-live">Daily Ops</span>';
+        const updatedText = row.is_edited
+            ? [row.updated_by, row.updated_at].filter(Boolean).join(' • ')
+            : '—';
+
+        const statusCell = CAN_EDIT
+            ? `<input type="text"
+                      class="status-input ${isDirty ? 'is-dirty' : ''}"
+                      list="mbcStatusOptions"
+                      value="${escapeHtml(currentVal)}"
+                      data-idx="${idx}"
+                      oninput="onStatusInput(${idx}, this.value)"
+                      placeholder="Select or enter MBC status">`
+            : `<span>${escapeHtml(currentVal)}</span>`;
+
+        const actionCell = CAN_EDIT
+            ? `<td style="text-align: center;">
+                    <button type="button"
+                            class="row-reset-btn"
+                            ${row.is_edited || isDirty ? '' : 'disabled'}
+                            onclick="resetRow(${idx})"
+                            title="Revert to Daily Ops status">
+                        Reset
+                    </button>
+               </td>`
+            : '';
+
+        return `
+            <tr class="${rowClass}">
+                <td>${idx + 1}</td>
+                <td><strong>${escapeHtml(row.mbc_name)}</strong></td>
+                <td>${statusCell}</td>
+                <td class="auto-status-cell">${escapeHtml(row.auto_status || 'NA')}</td>
+                <td>${sourceBadge}</td>
+                <td class="meta-cell">${escapeHtml(updatedText)}</td>
+                ${actionCell}
+            </tr>
+        `;
+    }).join('');
+
+    updateBadges();
+}
+
+function onStatusInput(idx, val) {
+    const row = currentData.rows[idx];
+    if (!row) return;
+    row._draft = val;
+
+    const tr = document.getElementById('mbcTableBody').children[idx];
+    const input = tr ? tr.querySelector('.status-input') : null;
+    const isDirty = val !== row.mbc_status;
+
+    if (tr) {
+        tr.classList.toggle('row-dirty', isDirty);
+        tr.classList.toggle('row-edited', !isDirty && Boolean(row.is_edited));
+        const resetBtn = tr.querySelector('.row-reset-btn');
+        if (resetBtn) resetBtn.disabled = !(row.is_edited || isDirty);
+    }
+    if (input) {
+        input.classList.toggle('is-dirty', isDirty);
+    }
+    updateBadges();
+}
+
+async function loadMbcStatus(forceDate) {
+    const reportDate = forceDate || document.getElementById('reportDate').value;
+    if (!reportDate) return;
+
+    const loadBtn = document.getElementById('loadBtn');
+    loadBtn.disabled = true;
+    try {
+        const res = await fetch(`/api/module/RP01/mbc-status/data?report_date=${encodeURIComponent(reportDate)}`);
+        const data = await res.json();
+        if (!res.ok) {
+            throw new Error(data.error || 'Failed to load MBC status');
+        }
+        currentData = data;
+        populateStatusOptions(data.statuses);
+        renderTable();
+    } catch (err) {
+        Swal.fire('Error', err.message || 'Unable to fetch MBC status.', 'error');
+    } finally {
+        loadBtn.disabled = false;
+    }
+}
+
+async function saveChanges() {
+    if (!CAN_EDIT) return;
+    const dirtyRows = getDirtyRows();
+    if (dirtyRows.length === 0) return;
+
+    const emptyRow = dirtyRows.find(r => !(r._draft || '').trim());
+    if (emptyRow) {
+        Swal.fire('Validation', `Status for ${emptyRow.mbc_name} cannot be blank.`, 'warning');
+        return;
+    }
+
+    const payloadRows = dirtyRows.map(r => ({
+        base_mbc_name: r.base_mbc_name,
+        mbc_name: r.mbc_name,
+        mbc_status: r._draft.trim(),
+        auto_status: r.auto_status,
+        original_status: r.original_status || r.auto_status,
+    }));
+
+    const saveBtn = document.getElementById('saveAllBtn');
+    saveBtn.disabled = true;
+    try {
+        const res = await fetch('/api/module/RP01/mbc-status/save', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                report_date: currentData.report_date,
+                rows: payloadRows,
+            }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            throw new Error(data.error || 'Failed to save changes');
+        }
+        currentData = data;
+        populateStatusOptions(data.statuses);
+        renderTable();
+        Swal.fire({
+            icon: 'success',
+            title: 'Saved',
+            text: `Updated ${data.saved_count || payloadRows.length} MBC status record(s) for ${currentData.report_date}.`,
+            timer: 1800,
+            showConfirmButton: false,
+        });
+    } catch (err) {
+        Swal.fire('Error', err.message || 'Save failed.', 'error');
+        updateBadges();
+    }
+}
+
+async function resetRow(idx) {
+    const row = currentData.rows[idx];
+    if (!row) return;
+
+    if (!row.is_edited) {
+        delete row._draft;
+        renderTable();
+        return;
+    }
+
+    const confirmRes = await Swal.fire({
+        icon: 'question',
+        title: 'Reset to Daily Ops status?',
+        text: `Remove stored override for ${row.mbc_name} on ${currentData.report_date}?`,
+        showCancelButton: true,
+        confirmButtonText: 'Reset',
+        confirmButtonColor: '#dc2626',
+    });
+    if (!confirmRes.isConfirmed) return;
+
+    try {
+        const res = await fetch('/api/module/RP01/mbc-status/reset', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                report_date: currentData.report_date,
+                base_mbc_name: row.base_mbc_name,
+            }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Reset failed');
+        currentData = data;
+        renderTable();
+    } catch (err) {
+        Swal.fire('Error', err.message || 'Failed to reset row.', 'error');
+    }
+}
+
+async function resetAllForDate() {
+    const confirmRes = await Swal.fire({
+        icon: 'warning',
+        title: 'Reset all edits for this date?',
+        text: `All stored MBC status edits for ${currentData.report_date} will revert to live Daily Ops statuses.`,
+        showCancelButton: true,
+        confirmButtonText: 'Reset All',
+        confirmButtonColor: '#dc2626',
+    });
+    if (!confirmRes.isConfirmed) return;
+
+    try {
+        const res = await fetch('/api/module/RP01/mbc-status/reset', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                report_date: currentData.report_date,
+            }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Reset failed');
+        currentData = data;
+        renderTable();
+    } catch (err) {
+        Swal.fire('Error', err.message || 'Failed to reset statuses.', 'error');
+    }
+}
+
+function downloadExcel() {
+    const reportDate = document.getElementById('reportDate').value || currentData.report_date;
+    window.location.href = `/api/module/RP01/mbc-status/excel?report_date=${encodeURIComponent(reportDate)}`;
+}
+
+document.getElementById('reportDate').addEventListener('change', () => loadMbcStatus());
+document.addEventListener('DOMContentLoaded', () => loadMbcStatus());
+</script>
+{% endblock %}

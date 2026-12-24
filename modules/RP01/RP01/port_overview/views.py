@@ -1,5 +1,6 @@
 import json
 import calendar
+import re
 from datetime import date, datetime, timedelta
 from functools import wraps
 
@@ -345,162 +346,35 @@ def _cargo_by_type(start_date_s, end_date_s):
 # ---------------------------------------------------------------------------
 
 def _fetch_mbc_status(report_date=None):
+    """Fetch MBC status from the RP01 MBC Status report (Daily Ops + stored edits)."""
+    from ..mbc_status.model import normalize_report_date
+    from ..mbc_status.views import _build_mbc_status_payload
 
-    conn = get_db()
-    cur = get_cursor(conn)
+    target_date = normalize_report_date(report_date) or date.today()
+    payload = _build_mbc_status_payload(target_date)
+    results = []
+    for row in payload.get('rows', []):
+        base_name = (row.get('base_mbc_name') or row.get('mbc_name') or '').strip()
+        full_label = (row.get('mbc_name') or '').strip()
+        status = (row.get('mbc_status') or 'NA').strip()
 
-    cur.execute("""
-        SELECT
+        cargo_name = None
+        if status.upper() != 'NA' and not status.upper().startswith('EMPTY'):
+            if full_label.startswith(base_name):
+                suffix = full_label[len(base_name):].strip()
+                if suffix.startswith('(') and suffix.endswith(')'):
+                    cargo_name = suffix[1:-1].strip() or None
+            if not cargo_name:
+                m = re.search(r'\(([^)]+)\)\s*$', full_label)
+                if m:
+                    cargo_name = m.group(1).strip() or None
 
-            TRIM(m.mbc_name) AS mbc_name,
-
-            CASE
-
-                /* Cargo only shown for loaded / loading MBCs — empty in
-                   every other stage (waiting/on-the-way/discharging). */
-                WHEN h.id IS NULL
-                THEN NULL
-
-                WHEN
-                    NULLIF(TRIM(l.arrived_load_port), '') IS NOT NULL
-                    AND NULLIF(TRIM(l.loading_commenced), '') IS NULL
-                THEN NULL
-
-                WHEN
-                    NULLIF(TRIM(d.unloading_completed), '') IS NOT NULL
-                    AND d.sailed_out_load_port IS NOT NULL
-                THEN NULL
-
-                WHEN
-                    NULLIF(TRIM(d.unloading_completed), '') IS NOT NULL
-                THEN NULL
-
-                WHEN COALESCE(NULLIF(TRIM(h.cargo_name), ''), '') <> ''
-                THEN TRIM(h.cargo_name)
-
-                ELSE NULL
-
-            END AS cargo_name,
-
-            CASE
-
-                /* Empty : Waiting at Jaigad */
-                WHEN h.id IS NULL
-                THEN 'EMPTY : WAITING AT JAIGAD'
-
-                /* Empty : Waiting at Load Port */
-                WHEN
-                    NULLIF(TRIM(l.arrived_load_port), '') IS NOT NULL
-                    AND NULLIF(TRIM(l.loading_commenced), '') IS NULL
-                THEN
-                    'EMPTY : WAITING AT LOAD PORT'
-
-                /* Under Loading */
-                WHEN
-                    NULLIF(TRIM(l.loading_commenced), '') IS NOT NULL
-                    AND NULLIF(TRIM(l.loading_completed), '') IS NULL
-                THEN
-                    'UNDER LOADING'
-
-                /* Loaded : Waiting at Load Port */
-                WHEN
-                    NULLIF(TRIM(l.loading_completed), '') IS NOT NULL
-                    AND NULLIF(TRIM(l.cast_off_load_port), '') IS NULL
-                THEN
-                    'LOADED : WAITING AT LOAD PORT'
-
-                /* Loaded : On the way to Gull */
-                WHEN
-                    NULLIF(TRIM(l.cast_off_load_port), '') IS NOT NULL
-                    AND NULLIF(TRIM(d.arrival_gull_island), '') IS NULL
-                THEN
-                    'LOADED : ON THE WAY TO GULL'
-
-                /* Loaded : Waiting at Gull */
-                WHEN
-                    NULLIF(TRIM(d.arrival_gull_island), '') IS NOT NULL
-                    AND NULLIF(TRIM(d.departure_gull_island), '') IS NULL
-                THEN
-                    'LOADED : WAITING AT GULL'
-
-                /* Loaded : On the way to Dharamtar */
-                WHEN
-                    NULLIF(TRIM(d.departure_gull_island), '') IS NOT NULL
-                    AND NULLIF(TRIM(d.vessel_arrival_port), '') IS NULL
-                THEN
-                    'LOADED : ON THE WAY TO DHARAMTAR'
-
-                /* Loaded : Waiting at Dharamtar */
-                WHEN
-                    NULLIF(TRIM(d.vessel_arrival_port), '') IS NOT NULL
-                    AND NULLIF(TRIM(d.unloading_commenced), '') IS NULL
-                THEN
-                    'LOADED : WAITING AT DHARAMTAR'
-
-                /* Under Discharge */
-                WHEN
-                    NULLIF(TRIM(d.unloading_commenced), '') IS NOT NULL
-                    AND NULLIF(TRIM(d.unloading_completed), '') IS NULL
-                THEN
-                    'UNDER DISCHARGE AT DHARAMTAR'
-
-                /* Empty : Waiting at Jaigad (returned) — vessel has sailed
-                   out from the discharge port AND has already reached the
-                   load port again, so it's no longer "on the way". */
-                WHEN
-                    NULLIF(TRIM(d.unloading_completed), '') IS NOT NULL
-                    AND d.sailed_out_load_port IS NOT NULL
-                    AND d.reached_load_port IS NOT NULL
-                THEN
-                    'EMPTY : WAITING AT JAIGAD'
-
-                /* Empty : On the way to Jaigad */
-                WHEN
-                    NULLIF(TRIM(d.unloading_completed), '') IS NOT NULL
-                    AND d.sailed_out_load_port IS NOT NULL
-                THEN
-                    'EMPTY : ON THE WAY TO JAIGAD'
-
-                /* Empty : Waiting at Dharamtar */
-                WHEN
-                    NULLIF(TRIM(d.unloading_completed), '') IS NOT NULL
-                THEN
-                    'EMPTY : WAITING AT DHARAMTAR'
-
-                ELSE
-                    'NA'
-
-            END AS mbc_status
-
-        FROM mbc_master m
-
-        LEFT JOIN LATERAL (
-            SELECT h.*
-            FROM mbc_header h
-            WHERE TRIM(h.mbc_name) = TRIM(m.mbc_name)
-            ORDER BY h.id DESC
-            LIMIT 1
-        ) h ON TRUE
-
-        LEFT JOIN mbc_load_port_lines l
-            ON l.mbc_id = h.id
-
-        LEFT JOIN mbc_discharge_port_lines d
-            ON d.mbc_id = h.id
-
-        WHERE
-            UPPER(TRIM(COALESCE(m.mbc_owner_name, '')))
-            IN ('JSW INFRA', 'JSW SHIPPING')
-
-        ORDER BY m.mbc_name
-    """)
-
-    rows = cur.fetchall()
-
-    cur.close()
-    conn.close()
-
-    return rows
+        results.append({
+            'mbc_name': base_name,
+            'cargo_name': cargo_name,
+            'mbc_status': status,
+        })
+    return results
 
 
 # ---------------------------------------------------------------------------
@@ -620,26 +494,44 @@ def _shift_totals(date_s):
     return {s: round(totals.get(s, 0), 2) for s in pivot['shifts'] if totals.get(s, 0)}
 
 
-def _top_delays_today():
-    """Today's delays (all shifts) for the current *operational* day
-    (6 AM -> 6 AM), summed per (equipment/system, reason) and ranked."""
-    today_s = _operational_date().strftime('%Y-%m-%d')
-    delays = _fetch_delays(today_s, 'ALL')
+def _is_rmhs_or_maintenance(delay_type_raw):
+    """Return True only for RMHS and Maintenance delay categories."""
+    dt = (delay_type_raw or '').strip().lower().replace(' ', '')
+    return 'rmhs' in dt or 'maintenance' in dt
+
+
+def _top_delays_for_date(op_date):
+    """Delays (all shifts) for an operational day (6 AM -> 6 AM), filtered to
+    RMHS and Maintenance delays only, summed per (equipment/system, reason) and ranked."""
+    date_s = op_date.strftime('%Y-%m-%d') if hasattr(op_date, 'strftime') else str(op_date)
+    delays = _fetch_delays(date_s, 'ALL')
     totals = {}
     for d in delays:
         name = (d.get('delay_name') or '(blank)').strip()
         if name.lower() in ('idle', 'unloading'):
             continue
+        if not _is_rmhs_or_maintenance(d.get('delay_type')):
+            continue
         delay_type = (d.get('delay_type') or '').strip().lower().replace(' ', '')
-        if delay_type == 'maintenancedelays':
-            source = (d.get('system_name') or '').strip()
+        if 'maintenance' in delay_type:
+            source = (d.get('system_name') or d.get('equipment_name') or '').strip()
         else:
-            source = (d.get('equipment_name') or '').strip()
+            source = (d.get('equipment_name') or d.get('system_name') or '').strip()
         key = f"{source} — {name}" if source else name
         totals[key] = totals.get(key, 0) + int(d.get('total_minutes') or 0)
     ranked = [{'delay_name': k, 'minutes': v} for k, v in totals.items() if v > 0]
     ranked.sort(key=lambda x: x['minutes'], reverse=True)
     return ranked
+
+
+def _top_delays_today():
+    """Today's RMHS & Maintenance delays for the current operational day."""
+    return _top_delays_for_date(_operational_date())
+
+
+def _top_delays_yesterday():
+    """Yesterday's RMHS & Maintenance delays for the previous operational day."""
+    return _top_delays_for_date(_operational_date() - timedelta(days=1))
 
 
 # ---------------------------------------------------------------------------
@@ -771,9 +663,10 @@ def port_overview_data():
         'notes':       _todays_notes(),
         'shift_incharge':  _current_shift_incharge(),
         'cargo_cards': cards,
-        'upcoming':    _upcoming_arrivals(),
-        'delays':      _top_delays_today(),
-        'mbc_status':  mbc_status,
+        'upcoming':         _upcoming_arrivals(),
+        'delays':           _top_delays_today(),
+        'yesterday_delays': _top_delays_yesterday(),
+        'mbc_status':       mbc_status,
         'weather':     _weather_card(now),
         'as_of':       now.strftime('%Y-%m-%d %H:%M:%S'),
     })

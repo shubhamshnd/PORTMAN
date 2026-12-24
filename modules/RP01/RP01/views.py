@@ -27,6 +27,7 @@ from .two_hour_report import views as _two_hour_report_views  # noqa: registers 
 from .port_overview import views as _port_overview_views  # noqa: registers port-overview routes on bp
 from .ai_chat import views as _ai_chat_views  # noqa: registers ai-chat routes on bp
 from .shift_cargo_balance import views as _shift_cargo_balance_views  # noqa: registers shift-cargo-balance routes on bp
+from .mbc_status import views as _mbc_status_views  # noqa: registers mbc-status routes on bp
 
 from database import get_user_permissions
 

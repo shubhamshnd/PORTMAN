@@ -350,20 +350,36 @@ html, body {
 }
 .mini-btn:hover { border-color:var(--ocean); color:#fff; background:var(--ocean); }
 
-/* Delay panel */
-.delay-panel { flex-shrink:0; }
-.delay-headline { display:flex; align-items:center; justify-content:space-between; }
-.delay-name { font-family:'Space Grotesk',sans-serif; font-size:15.5px; font-weight:600; color:var(--text); display:flex; align-items:center; gap:8px; }
-.delay-name::before { content:'⚠'; font-size:13px; color:var(--amber); background:var(--amber-lt); border:1px solid var(--amber-bd); width:22px; height:22px; border-radius:7px; display:inline-flex; align-items:center; justify-content:center; }
+/* Delay panels */
+.delays-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; flex-shrink:0; }
+.delay-panel { flex-shrink:0; min-width:0; display:flex; flex-direction:column; }
+.delay-panel .panel-body { flex:1; }
+.delay-headline { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.delay-name { font-family:'Space Grotesk',sans-serif; font-size:15.5px; font-weight:600; color:var(--text); display:flex; align-items:center; gap:8px; min-width:0; }
+.delay-name::before { content:'⚠'; font-size:13px; color:var(--amber); background:var(--amber-lt); border:1px solid var(--amber-bd); width:22px; height:22px; border-radius:7px; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; }
 .delay-mins {
   font-family:'JetBrains Mono',monospace; font-size:13.5px; font-weight:700; color:#fff;
   background:linear-gradient(120deg,var(--amber),#E08E1F); padding:5px 13px; border-radius:20px;
-  box-shadow:0 4px 12px rgba(194,118,10,.28);
+  box-shadow:0 4px 12px rgba(194,118,10,.28); white-space:nowrap;
 }
 .delay-all { margin-top:12px; border-top:1px solid var(--border); padding-top:10px; max-height:90px; overflow-y:auto; }
 .delay-row { display:flex; justify-content:space-between; align-items:center; font-size:11px; padding:6px 4px; color:var(--text2); border-bottom:1px solid var(--surface-2); border-radius:6px; }
 .delay-row:hover { background:var(--surface-2); }
 .delay-row span:last-child { font-family:'JetBrains Mono',monospace; color:var(--text); font-weight:600; }
+.delay-table-wrap { max-height:110px; overflow-y:auto; }
+.delay-table { width:100%; border-collapse:collapse; font-size:11px; }
+.delay-table th {
+  text-align:left; font-family:'Space Grotesk',sans-serif; font-size:9px; font-weight:700;
+  letter-spacing:.6px; text-transform:uppercase; color:var(--text3);
+  padding:0 6px 6px; border-bottom:1px solid var(--border); position:sticky; top:0; background:var(--surface);
+}
+.delay-table th:first-child { width:26px; text-align:center; }
+.delay-table th:last-child { text-align:right; }
+.delay-table td { padding:5px 6px; color:var(--text2); border-bottom:1px solid var(--surface-2); }
+.delay-table td:first-child { text-align:center; font-family:'JetBrains Mono',monospace; color:var(--text3); }
+.delay-table td:last-child { text-align:right; font-family:'JetBrains Mono',monospace; color:var(--text); font-weight:600; white-space:nowrap; }
+.delay-table tbody tr:hover { background:var(--surface-2); }
+.delay-table tbody tr:last-child td { border-bottom:none; }
 .muted { color:var(--text3); font-size:11px; }
 
 /* ── BENTO: weather · tide · MBC ──
@@ -604,14 +620,36 @@ html, body {
       </div>
     </div>
 
-    <div class="panel delay-panel">
-      <div class="panel-hdr">
-        <span>Top Delays — Today</span>
-        <button id="delayToggle" class="mini-btn">Show All</button>
+    <div class="delays-grid">
+      <div class="panel delay-panel">
+        <div class="panel-hdr">
+          <span>Top Delays — Today</span>
+          <button id="delayToggle" class="mini-btn">Show All</button>
+        </div>
+        <div class="panel-body">
+          <div id="delayHeadline" class="delay-headline"></div>
+          <div id="delayAll" class="delay-all" style="display:none"></div>
+        </div>
       </div>
-      <div class="panel-body">
-        <div id="delayHeadline" class="delay-headline"></div>
-        <div id="delayAll" class="delay-all" style="display:none"></div>
+      <div class="panel delay-panel">
+        <div class="panel-hdr">
+          <span>Top Delays — Yesterday</span>
+          <span id="yesterdayDelayCount" class="muted">—</span>
+        </div>
+        <div class="panel-body">
+          <div id="yesterdayDelayWrap" class="delay-table-wrap">
+            <table class="delay-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Delay</th>
+                  <th>Duration</th>
+                </tr>
+              </thead>
+              <tbody id="yesterdayDelayBody"></tbody>
+            </table>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -997,6 +1035,11 @@ function renderCards(cards) {
 }
 
 /* ── DELAYS ── */
+function escDelay(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => (
+    {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]
+  ));
+}
 function renderDelays(delays) {
   const headline = document.getElementById('delayHeadline');
   const all = document.getElementById('delayAll');
@@ -1007,10 +1050,26 @@ function renderDelays(delays) {
   }
   const top = delays[0];
   const rest = delays.slice(1);
-  headline.innerHTML = `<span class="delay-name">${top.delay_name}</span><span class="delay-mins">${fmtMins(top.minutes)}</span>`;
+  headline.innerHTML = `<span class="delay-name">${escDelay(top.delay_name)}</span><span class="delay-mins">${fmtMins(top.minutes)}</span>`;
   all.innerHTML = rest.length
-    ? rest.map(d => `<div class="delay-row"><span>${d.delay_name}</span><span>${fmtMins(d.minutes)}</span></div>`).join('')
+    ? rest.map(d => `<div class="delay-row"><span>${escDelay(d.delay_name)}</span><span>${fmtMins(d.minutes)}</span></div>`).join('')
     : '<div class="muted">No other delays today</div>';
+}
+function renderYesterdayDelays(delays) {
+  const body = document.getElementById('yesterdayDelayBody');
+  const countEl = document.getElementById('yesterdayDelayCount');
+  countEl.textContent = delays.length ? `${delays.length}` : '0';
+  if (!delays.length) {
+    body.innerHTML = '<tr><td colspan="3" class="muted" style="text-align:left;padding:8px 6px;">No delays logged yesterday</td></tr>';
+    return;
+  }
+  body.innerHTML = delays.map((d, i) => `
+    <tr>
+      <td>${i + 1}</td>
+      <td>${escDelay(d.delay_name)}</td>
+      <td>${fmtMins(d.minutes)}</td>
+    </tr>
+  `).join('');
 }
 document.getElementById('delayToggle').addEventListener('click', () => {
   const all = document.getElementById('delayAll');
@@ -1162,6 +1221,7 @@ function loadData() {
       renderBerths(d.layout || {});
       renderCards(d.cargo_cards || {});
       renderDelays(d.delays || []);
+      renderYesterdayDelays(d.yesterday_delays || []);
       renderTide(d.tide || []);
       renderMBCStatus(d.mbc_status || []);
       renderWeather(d.weather);
