@@ -14,7 +14,7 @@ from .model import (
     normalize_report_date,
     extract_base_mbc_name,
     sort_mbc_status_rows,
-    get_mbc_status_overrides,
+    reconcile_mbc_status_overrides,
     upsert_mbc_status_overrides,
     delete_mbc_status_override,
 )
@@ -42,7 +42,7 @@ def _can_edit(perms):
 def _build_mbc_status_payload(report_date):
     """Combine daily_ops MBC status rows with stored overrides for report_date."""
     live_rows = _fetch_mbc_status(report_date, apply_overrides=False)
-    overrides = get_mbc_status_overrides(report_date)
+    overrides = reconcile_mbc_status_overrides(report_date, live_rows)
 
     combined = []
     seen_bases = set()

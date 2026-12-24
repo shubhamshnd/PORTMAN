@@ -2037,9 +2037,9 @@ def _fetch_mbc_status(report_date, apply_overrides=True):
     rows = [dict(r) for r in cur.fetchall()]
 
     if apply_overrides and rows and report_date:
-        from ..mbc_status.model import get_mbc_status_overrides
+        from ..mbc_status.model import reconcile_mbc_status_overrides
 
-        overrides = get_mbc_status_overrides(report_date, conn=conn)
+        overrides = reconcile_mbc_status_overrides(report_date, rows, conn=conn)
         for row in rows:
             base_key = (row.get("base_mbc_name") or "").strip().upper()
             override = overrides.get(base_key)
