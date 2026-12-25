@@ -165,7 +165,8 @@ def mbc_status_reset():
         return jsonify({"error": "Invalid report_date. Expected YYYY-MM-DD."}), 400
 
     base_mbc_name = (data.get("base_mbc_name") or "").strip() or None
-    deleted = delete_mbc_status_override(report_date, base_mbc_name=base_mbc_name)
+    username = session.get("username") or "unknown"
+    deleted = delete_mbc_status_override(report_date, base_mbc_name=base_mbc_name, username=username)
 
     payload = _build_mbc_status_payload(report_date)
     payload["can_edit"] = True
