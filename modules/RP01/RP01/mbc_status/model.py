@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 import re
 
 from database import get_db, get_cursor
@@ -72,21 +72,74 @@ def ensure_mbc_status_table(conn):
             mbc_name        TEXT NOT NULL,
             mbc_status      TEXT NOT NULL,
             original_status TEXT,
+            is_reset        BOOLEAN NOT NULL DEFAULT FALSE,
             updated_by      TEXT,
             updated_at      TIMESTAMP NOT NULL DEFAULT NOW(),
             UNIQUE (report_date, base_mbc_name)
         )
     """)
     cur.execute("""
+        ALTER TABLE rp01_mbc_status_overrides
+        ADD COLUMN IF NOT EXISTS is_reset BOOLEAN NOT NULL DEFAULT FALSE
+    """)
+    cur.execute("""
         CREATE INDEX IF NOT EXISTS ix_rp01_mbc_status_overrides_date
         ON rp01_mbc_status_overrides (report_date)
+    """)
+    cur.execute("""
+        CREATE INDEX IF NOT EXISTS ix_rp01_mbc_status_overrides_mbc_date
+        ON rp01_mbc_status_overrides (UPPER(TRIM(base_mbc_name)), report_date DESC, id DESC)
     """)
     conn.commit()
     cur.close()
 
 
+def _apply_reset_marker(cur, norm_date, base_name, username=None):
+    """Clear exact-date override and add a reset marker if an earlier override would carry forward."""
+    cur.execute("""
+        DELETE FROM rp01_mbc_status_overrides
+        WHERE report_date = %s AND UPPER(TRIM(base_mbc_name)) = UPPER(TRIM(%s))
+    """, (norm_date, base_name))
+    deleted = cur.rowcount
+
+    cur.execute("""
+        SELECT base_mbc_name, mbc_name, is_reset
+        FROM rp01_mbc_status_overrides
+        WHERE report_date < %s
+          AND UPPER(TRIM(base_mbc_name)) = UPPER(TRIM(%s))
+        ORDER BY report_date DESC, id DESC
+        LIMIT 1
+    """, (norm_date, base_name))
+    prior = cur.fetchone()
+
+    if prior and not prior.get("is_reset"):
+        cur.execute("""
+            INSERT INTO rp01_mbc_status_overrides (
+                report_date,
+                base_mbc_name,
+                mbc_name,
+                mbc_status,
+                original_status,
+                is_reset,
+                updated_by,
+                updated_at
+            )
+            VALUES (%s, %s, %s, '', NULL, TRUE, %s, NOW())
+            ON CONFLICT (report_date, base_mbc_name)
+            DO UPDATE SET
+                mbc_status      = '',
+                original_status = NULL,
+                is_reset        = TRUE,
+                updated_by      = EXCLUDED.updated_by,
+                updated_at      = NOW()
+        """, (norm_date, prior["base_mbc_name"], prior["mbc_name"], username))
+        deleted = max(deleted, 1)
+
+    return deleted
+
+
 def get_mbc_status_overrides(report_date, conn=None):
-    """Return {BASE_MBC_NAME_UPPER: override_row} for the given report_date."""
+    """Return latest active {BASE_MBC_NAME_UPPER: override_row} carried forward up to report_date."""
     norm_date = normalize_report_date(report_date)
     if not norm_date:
         return {}
@@ -99,17 +152,19 @@ def get_mbc_status_overrides(report_date, conn=None):
         ensure_mbc_status_table(conn)
         cur = get_cursor(conn)
         cur.execute("""
-            SELECT
+            SELECT DISTINCT ON (UPPER(TRIM(base_mbc_name)))
                 id,
                 report_date,
                 base_mbc_name,
                 mbc_name,
                 mbc_status,
                 original_status,
+                is_reset,
                 updated_by,
                 updated_at
             FROM rp01_mbc_status_overrides
-            WHERE report_date = %s
+            WHERE report_date <= %s
+            ORDER BY UPPER(TRIM(base_mbc_name)), report_date DESC, id DESC
         """, (norm_date,))
         rows = cur.fetchall()
         cur.close()
@@ -117,6 +172,8 @@ def get_mbc_status_overrides(report_date, conn=None):
             (r["base_mbc_name"] or "").strip().upper(): dict(r)
             for r in rows
             if (r.get("base_mbc_name") or "").strip()
+            and not r.get("is_reset")
+            and (r.get("mbc_status") or "").strip()
         }
     finally:
         if owns_conn:
@@ -124,7 +181,7 @@ def get_mbc_status_overrides(report_date, conn=None):
 
 
 def reconcile_mbc_status_overrides(report_date, live_rows, conn=None):
-    """Return active overrides for report_date and expire any whose live Daily Ops status changed."""
+    """Return active overrides up to report_date and expire any whose live Daily Ops status changed."""
     norm_date = normalize_report_date(report_date)
     if not norm_date:
         return {}
@@ -155,7 +212,7 @@ def reconcile_mbc_status_overrides(report_date, live_rows, conn=None):
             cur = get_cursor(conn)
             cur.execute("""
                 DELETE FROM rp01_mbc_status_overrides
-                WHERE report_date = %s
+                WHERE report_date <= %s
                   AND UPPER(TRIM(base_mbc_name)) = ANY(%s)
             """, (norm_date, stale_keys))
             conn.commit()
@@ -199,11 +256,7 @@ def upsert_mbc_status_overrides(report_date, items, username=None):
             is_reset = bool(item.get("reset"))
 
             if is_reset or not new_status:
-                cur.execute("""
-                    DELETE FROM rp01_mbc_status_overrides
-                    WHERE report_date = %s AND UPPER(TRIM(base_mbc_name)) = UPPER(TRIM(%s))
-                """, (norm_date, base_name))
-                deleted += cur.rowcount
+                deleted += _apply_reset_marker(cur, norm_date, base_name, username=username)
                 continue
 
             cur.execute("""
@@ -213,15 +266,17 @@ def upsert_mbc_status_overrides(report_date, items, username=None):
                     mbc_name,
                     mbc_status,
                     original_status,
+                    is_reset,
                     updated_by,
                     updated_at
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, NOW())
+                VALUES (%s, %s, %s, %s, %s, FALSE, %s, NOW())
                 ON CONFLICT (report_date, base_mbc_name)
                 DO UPDATE SET
                     mbc_name        = EXCLUDED.mbc_name,
                     mbc_status      = EXCLUDED.mbc_status,
                     original_status = COALESCE(EXCLUDED.original_status, rp01_mbc_status_overrides.original_status),
+                    is_reset        = FALSE,
                     updated_by      = EXCLUDED.updated_by,
                     updated_at      = NOW()
             """, (norm_date, base_name, mbc_name, new_status, orig_status, username))
@@ -237,8 +292,8 @@ def upsert_mbc_status_overrides(report_date, items, username=None):
         conn.close()
 
 
-def delete_mbc_status_override(report_date, base_mbc_name=None):
-    """Delete stored override for a single MBC or an entire report_date."""
+def delete_mbc_status_override(report_date, base_mbc_name=None, username=None):
+    """Revert active override for a single MBC or all MBCs from report_date onward."""
     norm_date = normalize_report_date(report_date)
     if not norm_date:
         raise ValueError("Invalid report_date")
@@ -248,16 +303,19 @@ def delete_mbc_status_override(report_date, base_mbc_name=None):
         ensure_mbc_status_table(conn)
         cur = get_cursor(conn)
         if base_mbc_name:
-            cur.execute("""
-                DELETE FROM rp01_mbc_status_overrides
-                WHERE report_date = %s AND UPPER(TRIM(base_mbc_name)) = UPPER(TRIM(%s))
-            """, (norm_date, base_mbc_name.strip()))
+            deleted = _apply_reset_marker(cur, norm_date, base_mbc_name.strip(), username=username)
         else:
             cur.execute("""
                 DELETE FROM rp01_mbc_status_overrides
                 WHERE report_date = %s
             """, (norm_date,))
-        deleted = cur.rowcount
+            deleted = cur.rowcount
+
+            prior_overrides = get_mbc_status_overrides(norm_date - timedelta(days=1), conn=conn)
+            for ov in prior_overrides.values():
+                _apply_reset_marker(cur, norm_date, ov["base_mbc_name"], username=username)
+                deleted += 1
+
         conn.commit()
         cur.close()
         return deleted
