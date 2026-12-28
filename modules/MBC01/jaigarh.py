@@ -224,6 +224,15 @@ def receive(rows):
                            VALUES (%s, %s, %s::jsonb, NOW())
                            ON CONFLICT (vcn_num, cargo) DO UPDATE
                            SET row_data = EXCLUDED.row_data, received_at = NOW()''', [vcn, cargo, data])
+        # Jaigarh may issue the BOCG after the voyage was imported: fill the BCG No. of
+        # imported MBCs where it is still blank. A number someone typed in is never overwritten.
+        cur.execute('''UPDATE mbc_customer_details cd SET bill_of_coastal_goods_no = f.row_data->>'BOCG_NUM'
+                       FROM mbc_jaigarh_feed f
+                       WHERE f.mbc_id = cd.mbc_id AND f.vcn_num = ANY(%s)
+                         AND COALESCE(TRIM(f.row_data->>'BOCG_NUM'), '') <> ''
+                         AND COALESCE(TRIM(cd.bill_of_coastal_goods_no), '') = ''
+                         AND NOT COALESCE(cd.is_billed, FALSE)''',
+                    [list({vcn for vcn, _, _ in clean})])
         conn.commit()
     finally:
         conn.close()
@@ -312,7 +321,8 @@ def import_vcn(vcn, mbc_name, picks, username, user_id=None, dry_run=False):
                 return None, f'Pick a customer from the customer master for "{r["cargo"]}".'
             lines.append({'source': r['cargo'], 'customer_src': r['row_data'].get('Customer'),
                           'cargo': p['cargo'], 'customer': p['customer'],
-                          'qty': _num(r['row_data'].get('LoadedMT'))})
+                          'qty': _num(r['row_data'].get('LoadedMT')),
+                          'bocg': (r['row_data'].get('BOCG_NUM') or '').strip() or None})
         d = rows[0]['row_data']
 
         cur.execute('SELECT name FROM mbc_doc_series WHERE is_default = TRUE LIMIT 1')
@@ -337,8 +347,10 @@ def import_vcn(vcn, mbc_name, picks, username, user_id=None, dry_run=False):
         cur.execute(f'''INSERT INTO mbc_load_port_lines (mbc_id, {', '.join(load_port)})
                         VALUES (%s, {', '.join(['%s'] * len(load_port))})''', [mbc_id] + list(load_port.values()))
         for x in lines:
-            cur.execute('''INSERT INTO mbc_customer_details (mbc_id, customer_name, cargo_name, quantity)
-                           VALUES (%s, %s, %s, %s)''', [mbc_id, x['customer'], x['cargo'], x['qty']])
+            cur.execute('''INSERT INTO mbc_customer_details
+                           (mbc_id, customer_name, cargo_name, quantity, bill_of_coastal_goods_no)
+                           VALUES (%s, %s, %s, %s, %s)''',
+                        [mbc_id, x['customer'], x['cargo'], x['qty'], x['bocg']])
         doc = {'id': mbc_id, 'vcn_num': vcn, 'vessel': d.get('VSL_NAME'),
                'header': header, 'load_port': load_port, 'lines': lines}
         if dry_run:

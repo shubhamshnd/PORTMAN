@@ -2443,7 +2443,7 @@ if (type === 'cleaning') {
             <table style="width:100%;font-size:12px;border-collapse:collapse;margin-top:8px;">
               <tr style="text-align:left;background:#edf2f7;"><th style="padding:4px;">Customer</th><th>Cargo</th><th>Quantity</th><th>BCG No.</th><th>Material PO</th></tr>
               ${doc.lines.map(l => `<tr style="border-top:1px solid #e2e8f0;"><td style="padding:4px;">${jEsc(l.customer)}</td><td>${jEsc(l.cargo)}</td><td>${jQty(l.qty)}</td>
-                <td style="color:#a0aec0;">fill in later</td><td style="color:#a0aec0;">fill in later</td></tr>`).join('')}
+                ${l.bocg ? `<td><b>${jEsc(l.bocg)}</b> <span style="color:#a0aec0;font-size:11px;">(Jaigarh)</span></td>` : '<td style="color:#a0aec0;">fill in later</td>'}<td style="color:#a0aec0;">fill in later</td></tr>`).join('')}
             </table>
             <div style="font-size:11px;color:#718096;margin-top:6px;">Before approval you still add BCG No., Material PO and the proof of quantity. Times not yet recorded at Jaigarh are filled in later.</div></div>`;
         box.querySelector('.j-import').disabled = false;

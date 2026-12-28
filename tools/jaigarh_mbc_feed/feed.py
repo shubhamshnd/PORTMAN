@@ -45,10 +45,20 @@ SELECT  LD.VCN_NUM, LD.VSL_NAME, LD.CRGO_NAME, LD.Customer, LD.Mode, LD.Rows_,
         t.OPR_TYP_NAME AS TallyOprType, t.CUMMLTVE_LDD_QTY AS TallyLoadedQty, t.VSL_OPR_CMPLTD_FLG,
         t.BRTHNG_DT AS AlongsideBerth, t.VSL_OPR_CMMNCMNT_DT AS LoadingCommenced, t.VCD AS LoadingCompleted,
         v.DEPRTR_DRAFT_FORE AS DraftFwd, v.DEPRTR_DRAFT_AFT AS DraftAft,
+        b.BOCG_NUM,
         CASE WHEN LD.VSL_NAME LIKE '%JSW%GAD%' THEN 'MBC' ELSE 'Other' END AS VesselKind
 FROM LD
 LEFT JOIN {s}.POS_MAR_T_VOYG_REGSTON_VSL v WITH (NOLOCK) ON v.DOC_NO = LD.VCN_NUM
 LEFT JOIN {s}.POS_TCM_T_VSL_TALLY t WITH (NOLOCK) ON t.VCN_NUM = LD.VCN_NUM
+-- BOCG no. is the tally operation's INVCE_NUM (the BOCG_NUM columns are never filled; checked on
+-- INJGD1/26-27/1880). ponytail: one per voyage, put on every cargo line; match per cargo if a
+-- two-cargo voyage ever carries two BOCGs (they then arrive comma-joined).
+OUTER APPLY (
+    SELECT STRING_AGG(x.n, ', ') AS BOCG_NUM
+    FROM (SELECT DISTINCT LTRIM(RTRIM(CAST(o.INVCE_NUM AS varchar(60)))) AS n
+          FROM {s}.POS_TCM_T_VSL_TALLY_OPR o WITH (NOLOCK)
+          WHERE o.VCN_NUM = LD.VCN_NUM AND ISNULL(CAST(o.INVCE_NUM AS varchar(60)), '') <> '') x
+) b
 ORDER BY LD.LastLoad DESC
 """
 
@@ -142,8 +152,9 @@ def main():
     rows = fetch_rows(env)
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     if "--dry-run" in sys.argv:
-        print(f"{stamp} {len(rows)} rows (dry run, nothing sent)")
-        for r in rows[:5]:
+        with_bocg = [r for r in rows if r.get("BOCG_NUM")]
+        print(f"{stamp} {len(rows)} rows, {len(with_bocg)} with a BOCG no. (dry run, nothing sent)")
+        for r in rows[:5] + with_bocg[:3]:
             print(json.dumps(r))
         return
     if not rows:
