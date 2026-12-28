@@ -37,16 +37,27 @@
         letter-spacing: 0.5px;
     }
 
-    .toolbar {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 10px;
-        align-items: flex-end;
-        margin-bottom: 12px;
+    .entry-card {
         background: var(--bg-secondary);
         border: 1px solid var(--border-color);
         border-radius: 6px;
-        padding: 10px 14px;
+        padding: 12px 14px;
+        margin-bottom: 16px;
+    }
+
+    .entry-card-title {
+        font-size: 12px;
+        font-weight: 700;
+        color: var(--text-primary);
+        margin-bottom: 10px;
+    }
+
+    .toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        align-items: flex-end;
+        margin-bottom: 12px;
     }
 
     .filter-group {
@@ -57,26 +68,27 @@
 
     .filter-group label {
         font-size: 10px;
-        font-weight: 600;
+        font-weight: 700;
         color: var(--text-secondary);
         text-transform: uppercase;
         letter-spacing: 0.4px;
     }
 
-    .filter-group select,
-    .filter-group input {
-        height: 30px;
-        padding: 4px 8px;
+    .filter-group select {
+        height: 32px;
+        min-width: 170px;
+        padding: 4px 10px;
         border: 1px solid var(--border-color);
         border-radius: 4px;
         background: var(--bg-primary);
         color: var(--text-primary);
         font-size: 12px;
+        font-weight: 600;
     }
 
     .btn-op {
-        height: 30px;
-        padding: 0 14px;
+        height: 32px;
+        padding: 0 16px;
         border: none;
         border-radius: 4px;
         font-size: 12px;
@@ -87,13 +99,9 @@
         gap: 6px;
     }
 
-    .btn-primary {
-        background: #2563eb;
-        color: #fff;
-    }
-
-    .btn-primary:hover {
-        background: #1d4ed8;
+    .btn-op:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
     }
 
     .btn-save {
@@ -101,7 +109,7 @@
         color: #fff;
     }
 
-    .btn-save:hover {
+    .btn-save:hover:not(:disabled) {
         background: #0b6a35;
     }
 
@@ -110,25 +118,22 @@
         color: #fff;
     }
 
-    .btn-secondary:hover {
+    .btn-secondary:hover:not(:disabled) {
         background: #334155;
     }
 
-    .status-strip {
+    .section-hdr {
         display: flex;
         flex-wrap: wrap;
-        gap: 8px;
+        justify-content: space-between;
         align-items: center;
-        margin-bottom: 10px;
+        gap: 10px;
+        margin-bottom: 8px;
     }
 
-    .pill {
-        font-size: 11px;
-        font-weight: 600;
-        padding: 3px 10px;
-        border-radius: 999px;
-        border: 1px solid var(--border-color);
-        background: var(--bg-secondary);
+    .section-hdr h3 {
+        margin: 0;
+        font-size: 13px;
         color: var(--text-primary);
     }
 
@@ -136,11 +141,15 @@
         border: 1px solid #94a3b8;
         border-radius: 6px;
         overflow: auto;
-        max-height: calc(100vh - 245px);
         background: var(--bg-primary);
     }
 
-    table.grid-table {
+    .saved-wrap {
+        max-height: calc(100vh - 375px);
+        min-height: 240px;
+    }
+
+    table.cargo-table {
         border-collapse: separate;
         border-spacing: 0;
         width: max-content;
@@ -148,199 +157,153 @@
         font-size: 12px;
     }
 
-    table.grid-table th,
-    table.grid-table td {
+    table.cargo-table th,
+    table.cargo-table td {
         border-right: 1px solid #cbd5e1;
         border-bottom: 1px solid #cbd5e1;
-        vertical-align: top;
+        padding: 0;
     }
 
-    table.grid-table thead th {
+    table.cargo-table thead tr:first-child th {
         position: sticky;
         top: 0;
         z-index: 4;
+        height: 32px;
+        box-sizing: border-box;
         background: #dbeafe;
         color: #0f172a;
         font-weight: 700;
         font-size: 12px;
-        padding: 8px 10px;
+        padding: 7px 10px;
+        text-align: center;
+        white-space: nowrap;
+        border-bottom: 1px solid #94a3b8;
+    }
+
+    table.cargo-table thead tr:nth-child(2) th {
+        position: sticky;
+        top: 32px;
+        z-index: 3;
+        background: #fef9c3;
+        color: #0f172a;
+        font-weight: 700;
+        font-size: 11px;
+        padding: 6px 8px;
         text-align: center;
         white-space: nowrap;
         border-bottom: 2px solid #64748b;
     }
 
-    table.grid-table thead th.col-berth {
-        left: 0;
-        z-index: 6;
-        min-width: 110px;
-        width: 110px;
-        border-right: 2px solid #64748b;
-    }
-
-    table.grid-table td.col-berth {
+    table.cargo-table th.col-berth,
+    table.cargo-table td.col-berth {
         position: sticky;
         left: 0;
         z-index: 2;
-        min-width: 110px;
-        width: 110px;
+        min-width: 96px;
+        width: 96px;
         background: #f8fafc;
         color: #0f172a;
         font-weight: 700;
-        padding: 10px 12px;
         text-align: center;
+        padding: 6px 10px;
         vertical-align: middle;
+        border-right: 1px solid #94a3b8;
+    }
+
+    table.cargo-table th.col-route,
+    table.cargo-table td.col-route {
+        position: sticky;
+        left: 96px;
+        z-index: 2;
+        min-width: 145px;
+        width: 145px;
+        background: #ffffff;
+        color: #0f172a;
+        font-weight: 600;
+        text-align: left;
+        padding: 6px 10px;
         white-space: nowrap;
         border-right: 2px solid #64748b;
     }
 
-    table.grid-table th.col-route,
-    table.grid-table td.route-cell {
-        min-width: 185px;
+    table.cargo-table thead tr:first-child th.col-berth,
+    table.cargo-table thead tr:first-child th.col-route {
+        z-index: 6;
+        background: #dbeafe;
     }
 
-    table.grid-table th.col-route .route-desc {
-        display: block;
-        font-size: 9px;
-        font-weight: 500;
-        color: #475569;
-        margin-top: 2px;
+    td.cargo-cell {
+        min-width: 92px;
+        text-align: center;
+        padding: 5px 6px !important;
+        color: var(--text-primary);
     }
 
-    td.route-cell {
-        padding: 6px;
-        background: var(--bg-primary);
-    }
-
-    .cell-box {
-        display: flex;
-        flex-direction: column;
-        gap: 4px;
-        min-height: 30px;
-    }
-
-    .norm-chip {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 6px;
-        padding: 3px 7px;
-        border-radius: 4px;
-        background: #eff6ff;
-        border: 1px solid #bfdbfe;
-        color: #1e293b;
-        font-size: 11px;
-        line-height: 1.3;
-    }
-
-    .norm-chip-label {
-        cursor: pointer;
-        flex: 1;
-        word-break: break-word;
-    }
-
-    .norm-chip-label strong {
-        color: #0f766e;
-        font-weight: 700;
-    }
-
-    .norm-chip-del {
+    .tph-input {
+        width: 100%;
+        height: 30px;
         border: none;
         background: transparent;
-        color: #dc2626;
-        font-weight: 700;
+        text-align: center;
         font-size: 12px;
-        line-height: 1;
-        cursor: pointer;
-        padding: 0 2px;
-    }
-
-    .norm-chip-del:hover {
-        color: #991b1b;
-    }
-
-    .cell-add-btn {
-        align-self: flex-start;
-        padding: 2px 8px;
-        border-radius: 4px;
-        border: 1px dashed #94a3b8;
-        background: transparent;
-        color: #2563eb;
-        font-size: 12px;
-        font-weight: 700;
-        cursor: pointer;
-        line-height: 1.3;
-    }
-
-    .cell-add-btn:hover {
-        background: #eff6ff;
-        border-color: #2563eb;
-    }
-
-    .modal-backdrop {
-        position: fixed;
-        inset: 0;
-        background: rgba(15, 23, 42, 0.55);
-        display: none;
-        align-items: center;
-        justify-content: center;
-        z-index: 9999;
-    }
-
-    .modal-backdrop.open {
-        display: flex;
-    }
-
-    .modal-card {
-        background: var(--bg-primary);
-        border: 1px solid var(--border-color);
-        border-radius: 8px;
-        width: 420px;
-        max-width: 92vw;
-        padding: 18px 20px;
-        box-shadow: 0 12px 30px rgba(0, 0, 0, 0.25);
-    }
-
-    .modal-card h3 {
-        margin: 0 0 6px;
-        font-size: 15px;
-        color: var(--text-primary);
-    }
-
-    .modal-sub {
-        font-size: 12px;
-        color: var(--text-secondary);
-        margin-bottom: 14px;
-    }
-
-    .modal-field {
-        display: flex;
-        flex-direction: column;
-        gap: 4px;
-        margin-bottom: 12px;
-    }
-
-    .modal-field label {
-        font-size: 11px;
         font-weight: 600;
-        color: var(--text-secondary);
-    }
-
-    .modal-field select,
-    .modal-field input {
-        height: 34px;
-        padding: 6px 10px;
-        border: 1px solid var(--border-color);
-        border-radius: 4px;
-        font-size: 13px;
-        background: var(--bg-secondary);
         color: var(--text-primary);
+        padding: 2px 6px;
+        box-sizing: border-box;
     }
 
-    .modal-actions {
-        display: flex;
-        justify-content: flex-end;
-        gap: 8px;
-        margin-top: 14px;
+    .tph-input::placeholder {
+        color: #94a3b8;
+        font-weight: 400;
+    }
+
+    .tph-input:focus {
+        outline: 2px solid #2563eb;
+        outline-offset: -2px;
+        background: #eff6ff;
+        color: #0f172a;
+    }
+
+    .tph-input.is-dirty {
+        background: #fef3c7;
+        color: #92400e;
+    }
+
+    tbody tr.saved-row {
+        cursor: pointer;
+    }
+
+    tbody tr.saved-row:hover td:not(.col-berth) {
+        background: #f1f5f9;
+    }
+
+    tbody tr.saved-row.active-pair td.col-route {
+        background: #dbeafe;
+        color: #1e40af;
+    }
+
+    tr.berth-end td {
+        border-bottom: 2px solid #64748b !important;
+    }
+
+    .del-cell {
+        text-align: center;
+        padding: 3px 6px !important;
+        width: 44px;
+    }
+
+    .btn-del-row {
+        border: 1px solid #fecaca;
+        background: #fff1f2;
+        color: #dc2626;
+        border-radius: 4px;
+        font-size: 11px;
+        padding: 2px 6px;
+        cursor: pointer;
+    }
+
+    .btn-del-row:hover {
+        background: #fee2e2;
     }
 </style>
 {% endblock %}
@@ -349,78 +312,74 @@
 <div class="module-header">
     <div class="header-left">
         <span class="module-badge">BRN01</span>
-        <h2>Berth &times; Route Cargo TPH Matrix</h2>
+        <h2>Berth &amp; Route Cargo TPH Entry</h2>
     </div>
 </div>
 
-<div class="toolbar">
-    <div class="filter-group">
-        <label for="berthFilter">Berth</label>
-        <select id="berthFilter" onchange="loadMatrix()">
-            <option value="">All Berths</option>
-        </select>
+{% if permissions.can_edit or permissions.can_add %}
+<div class="entry-card">
+    <div class="entry-card-title">Select Berth &amp; Route to Enter TPH</div>
+    <div class="toolbar">
+        <div class="filter-group">
+            <label for="selectBerth">Berth</label>
+            <select id="selectBerth" onchange="onSelectorChange()"></select>
+        </div>
+        <div class="filter-group">
+            <label for="selectRoute">Route</label>
+            <select id="selectRoute" onchange="onSelectorChange()"></select>
+        </div>
+        <button type="button" class="btn-op btn-save" id="saveTphBtn" onclick="saveSelectedTph()">
+            Save TPH
+        </button>
     </div>
-    <div class="filter-group">
-        <label for="routeFilter">Search Route</label>
-        <input type="text" id="routeFilter" placeholder="Filter route..." oninput="renderMatrix()">
+
+    <div class="matrix-wrap">
+        <table class="cargo-table">
+            <thead id="entryHead"></thead>
+            <tbody id="entryBody"></tbody>
+        </table>
     </div>
-    <button type="button" class="btn-op btn-secondary" onclick="downloadExcel()">
-        Download Excel
-    </button>
+</div>
+{% endif %}
+
+<div class="section-hdr">
+    <h3>All Saved Berth &amp; Route TPH Norms (click a row to edit above)</h3>
+    <div style="display:flex;gap:8px;align-items:center;">
+        <div class="filter-group">
+            <select id="filterBerth" style="height:28px;min-width:140px;" onchange="renderSavedTable()">
+                <option value="">All Berths</option>
+            </select>
+        </div>
+        <button type="button" class="btn-op btn-secondary" style="height:28px;" onclick="downloadExcel()">
+            Download Excel
+        </button>
+    </div>
 </div>
 
-<div class="status-strip">
-    <span class="pill" id="berthPill">Berths (port_berth_master): 0</span>
-    <span class="pill" id="routePill">Routes (conveyor_routes): 0</span>
-    <span class="pill" id="cargoPill">Cargo Types (vessel_cargo): 0</span>
-</div>
-
-<div class="matrix-wrap">
-    <table class="grid-table">
-        <thead id="matrixHead"></thead>
-        <tbody id="matrixBody">
-            <tr><td style="padding:20px;">Loading Berths, Routes, and Cargo norms...</td></tr>
+<div class="matrix-wrap saved-wrap">
+    <table class="cargo-table">
+        <thead id="savedHead"></thead>
+        <tbody id="savedBody">
+            <tr><td style="padding:20px;">Loading saved norms...</td></tr>
         </tbody>
     </table>
-</div>
-
-<div class="modal-backdrop" id="cargoModal">
-    <div class="modal-card">
-        <h3>Add / Edit Cargo TPH</h3>
-        <div class="modal-sub" id="modalTargetLabel"></div>
-        <div class="modal-field">
-            <label for="modalCargoType">Cargo Type</label>
-            <select id="modalCargoType" onchange="populateCargoCategories()"></select>
-        </div>
-        <div class="modal-field">
-            <label for="modalCargoCategory">Cargo Category</label>
-            <select id="modalCargoCategory"></select>
-        </div>
-        <div class="modal-field">
-            <label for="modalTph">TPH</label>
-            <input type="number" id="modalTph" step="any" min="0" placeholder="Enter TPH (e.g. 300)">
-        </div>
-        <div class="modal-actions">
-            <button type="button" class="btn-op btn-secondary" onclick="closeCargoModal()">Cancel</button>
-            <button type="button" class="btn-op btn-save" id="modalSaveBtn" onclick="saveCellCargo()">Save TPH</button>
-        </div>
-    </div>
 </div>
 {% endblock %}
 
 {% block scripts %}
 <script>
 const CAN_EDIT = {{ 'true' if (permissions.can_edit or permissions.can_add) else 'false' }};
-const CAN_DELETE = {{ 'true' if (permissions.can_delete or permissions.can_edit) else 'false' }};
+const CAN_DELETE = {{ 'true' if permissions.can_delete else 'false' }};
 
-let matrixState = {
+let state = {
     berths: [],
-    all_berths: [],
     routes: [],
     cargo_groups: [],
-    cells: {},
+    rows: [],
+    lookup: {},
 };
-let activeTarget = { berth: '', route: '' };
+let draftValues = {};
+let isDirty = false;
 
 function escapeHtml(val) {
     return String(val == null ? '' : val)
@@ -431,150 +390,246 @@ function escapeHtml(val) {
         .replace(/'/g, '&#39;');
 }
 
-function populateBerthFilter() {
-    const sel = document.getElementById('berthFilter');
-    const prev = sel.value;
-    const list = matrixState.all_berths || [];
-    sel.innerHTML = '<option value="">All Berths</option>' +
-        list.map(b => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`).join('');
-    if (prev && list.includes(prev)) sel.value = prev;
+function cloneObj(obj) {
+    return JSON.parse(JSON.stringify(obj || {}));
 }
 
-function renderMatrix() {
-    const head = document.getElementById('matrixHead');
-    const body = document.getElementById('matrixBody');
+function buildGroupedCargoHeader(includeBerthRoute, includeDelete) {
+    const groups = state.cargo_groups || [];
+    let row1 = '<tr>';
+    let row2 = '<tr>';
 
-    const routeSearch = (document.getElementById('routeFilter').value || '').trim().toUpperCase();
-    const visibleRoutes = (matrixState.routes || []).filter(r =>
-        !routeSearch ||
-        String(r.route_name || '').toUpperCase().includes(routeSearch) ||
-        String(r.description || '').toUpperCase().includes(routeSearch)
-    );
-    const visibleBerths = matrixState.berths || [];
-
-    document.getElementById('berthPill').textContent = `Berths (port_berth_master): ${visibleBerths.length}`;
-    document.getElementById('routePill').textContent = `Routes (conveyor_routes): ${visibleRoutes.length}`;
-    document.getElementById('cargoPill').textContent = `Cargo Types (vessel_cargo): ${(matrixState.cargo_groups || []).length}`;
-
-    let hdrHtml = '<tr><th class="col-berth">Berth Used</th>';
-    for (const rt of visibleRoutes) {
-        const desc = rt.description ? `<span class="route-desc">${escapeHtml(rt.description)}</span>` : '';
-        hdrHtml += `<th class="col-route">${escapeHtml(rt.route_name)}${desc}</th>`;
-    }
-    hdrHtml += '</tr>';
-    head.innerHTML = hdrHtml;
-
-    if (visibleBerths.length === 0 || visibleRoutes.length === 0) {
-        body.innerHTML = `<tr><td colspan="${1 + visibleRoutes.length}" style="padding:24px;text-align:center;">No matching berths or routes found.</td></tr>`;
-        return;
+    if (includeBerthRoute) {
+        row1 += '<th class="col-berth" rowspan="2">Berth Used</th>';
+        row1 += '<th class="col-route" rowspan="2">Route Used</th>';
     }
 
-    const cellsMap = matrixState.cells || {};
-    body.innerHTML = visibleBerths.map(b => {
-        const bName = b.berth_name;
-        const bEntries = cellsMap[bName] || {};
+    for (const grp of groups) {
+        const cats = grp.categories || [];
+        if (!cats.length) continue;
+        row1 += `<th colspan="${cats.length}">${escapeHtml(grp.cargo_type)}</th>`;
+        for (const cat of cats) {
+            row2 += `<th>${escapeHtml(cat)}</th>`;
+        }
+    }
 
-        const tds = visibleRoutes.map(rt => {
-            const rName = rt.route_name;
-            const entries = bEntries[rName] || [];
-            const chipsHtml = entries.map(e => {
-                const editAttr = CAN_EDIT
-                    ? `onclick="openCargoModal('${escapeHtml(bName)}', '${escapeHtml(rName)}', '${escapeHtml(e.cargo_type)}', '${escapeHtml(e.cargo_category)}', '${escapeHtml(e.tph)}')"`
-                    : '';
-                const delBtn = CAN_DELETE
-                    ? `<button type="button" class="norm-chip-del" title="Remove" onclick="deleteCellCargo('${escapeHtml(bName)}', '${escapeHtml(rName)}', '${escapeHtml(e.cargo_type)}', '${escapeHtml(e.cargo_category)}')">&times;</button>`
-                    : '';
-                return `<div class="norm-chip">
-                    <span class="norm-chip-label" ${editAttr}>${escapeHtml(e.cargo_type)}, ${escapeHtml(e.cargo_category)}, <strong>${escapeHtml(e.tph)}</strong></span>
-                    ${delBtn}
-                </div>`;
-            }).join('');
+    if (includeDelete) {
+        row1 += '<th rowspan="2" style="width:44px;">Del</th>';
+    }
+    row1 += '</tr>';
+    row2 += '</tr>';
+    return row1 + row2;
+}
 
-            const addBtn = CAN_EDIT
-                ? `<button type="button" class="cell-add-btn" onclick="openCargoModal('${escapeHtml(bName)}', '${escapeHtml(rName)}')">+</button>`
-                : '';
+function getFlatCols() {
+    const cols = [];
+    for (const grp of state.cargo_groups || []) {
+        for (const cat of grp.categories || []) {
+            cols.push({ cargo_type: grp.cargo_type, cargo_category: cat });
+        }
+    }
+    return cols;
+}
 
-            return `<td class="route-cell"><div class="cell-box">${chipsHtml}${addBtn}</div></td>`;
-        }).join('');
+function populateDropdowns() {
+    const selB = document.getElementById('selectBerth');
+    const selR = document.getElementById('selectRoute');
+    const fltB = document.getElementById('filterBerth');
 
-        return `<tr><td class="col-berth">${escapeHtml(bName)}</td>${tds}</tr>`;
+    const prevB = selB ? selB.value : '';
+    const prevR = selR ? selR.value : '';
+    const prevFlt = fltB ? fltB.value : '';
+
+    const berths = state.berths || [];
+    const routes = state.routes || [];
+
+    if (selB) {
+        selB.innerHTML = berths.map(b =>
+            `<option value="${escapeHtml(b.berth_name)}">${escapeHtml(b.berth_name)}</option>`
+        ).join('');
+        if (prevB && berths.some(b => b.berth_name === prevB)) selB.value = prevB;
+    }
+
+    if (selR) {
+        selR.innerHTML = routes.map(r =>
+            `<option value="${escapeHtml(r.route_name)}">${escapeHtml(r.route_name)}${r.description ? ' (' + escapeHtml(r.description) + ')' : ''}</option>`
+        ).join('');
+        if (prevR && routes.some(r => r.route_name === prevR)) selR.value = prevR;
+    }
+
+    if (fltB) {
+        fltB.innerHTML = '<option value="">All Berths</option>' + berths.map(b =>
+            `<option value="${escapeHtml(b.berth_name)}">${escapeHtml(b.berth_name)}</option>`
+        ).join('');
+        if (prevFlt && berths.some(b => b.berth_name === prevFlt)) fltB.value = prevFlt;
+    }
+}
+
+function loadDraftFromSelector() {
+    if (!CAN_EDIT) return;
+    const berth = document.getElementById('selectBerth').value;
+    const route = document.getElementById('selectRoute').value;
+    const existing = ((state.lookup || {})[berth] || {})[route] || {};
+    draftValues = cloneObj(existing);
+    isDirty = false;
+    renderEntryTable();
+}
+
+function renderEntryTable() {
+    if (!CAN_EDIT) return;
+    document.getElementById('entryHead').innerHTML = buildGroupedCargoHeader(false, false);
+    const flatCols = getFlatCols();
+
+    const cellsHtml = flatCols.map((col, idx) => {
+        const val = (draftValues[col.cargo_type] || {})[col.cargo_category];
+        const displayVal = val == null ? '' : String(val);
+        return `<td class="cargo-cell" style="padding:0 !important;">
+            <input type="text"
+                   class="tph-input ${isDirty ? '' : ''}"
+                   value="${escapeHtml(displayVal)}"
+                   placeholder="-"
+                   data-ctype="${escapeHtml(col.cargo_type)}"
+                   data-ccat="${escapeHtml(col.cargo_category)}"
+                   data-idx="${idx}"
+                   oninput="onTphInput(this)"
+                   onkeydown="onEntryKeyDown(event, this)">
+        </td>`;
     }).join('');
+
+    document.getElementById('entryBody').innerHTML = `<tr>${cellsHtml}</tr>`;
 }
 
-function populateCargoTypes(selectedType) {
-    const typeSel = document.getElementById('modalCargoType');
-    const groups = matrixState.cargo_groups || [];
-    typeSel.innerHTML = groups.map(g =>
-        `<option value="${escapeHtml(g.cargo_type)}">${escapeHtml(g.cargo_type)}</option>`
-    ).join('');
-    if (selectedType && groups.some(g => g.cargo_type === selectedType)) {
-        typeSel.value = selectedType;
+function onTphInput(input) {
+    const ctype = input.dataset.ctype;
+    const ccat = input.dataset.ccat;
+    if (!draftValues[ctype] || typeof draftValues[ctype] !== 'object') {
+        draftValues[ctype] = {};
     }
-    populateCargoCategories();
+    const trimmed = input.value.trim();
+    if (!trimmed || trimmed === '-') {
+        delete draftValues[ctype][ccat];
+    } else {
+        draftValues[ctype][ccat] = trimmed;
+    }
+    isDirty = true;
+    input.classList.add('is-dirty');
 }
 
-function populateCargoCategories(selectedCat) {
-    const selectedType = document.getElementById('modalCargoType').value;
-    const catSel = document.getElementById('modalCargoCategory');
-    const grp = (matrixState.cargo_groups || []).find(g => g.cargo_type === selectedType);
-    const cats = grp ? grp.categories : [];
-    catSel.innerHTML = cats.map(c =>
-        `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`
-    ).join('');
-    if (selectedCat && cats.includes(selectedCat)) {
-        catSel.value = selectedCat;
+function onEntryKeyDown(e, input) {
+    if (e.key === 'Enter') {
+        e.preventDefault();
+        saveSelectedTph();
     }
 }
 
-function openCargoModal(berth, route, ctype = '', ccat = '', tph = '') {
-    activeTarget = { berth, route };
-    document.getElementById('modalTargetLabel').textContent = `${berth}  →  ${route}`;
-    populateCargoTypes(ctype);
-    if (ccat) populateCargoCategories(ccat);
-    document.getElementById('modalTph').value = tph !== '' ? tph : '';
-    document.getElementById('cargoModal').classList.add('open');
-    document.getElementById('modalTph').focus();
+function onSelectorChange() {
+    loadDraftFromSelector();
+    renderSavedTable();
 }
 
-function closeCargoModal() {
-    document.getElementById('cargoModal').classList.remove('open');
+function selectPairFromTable(berth, route) {
+    if (!CAN_EDIT) return;
+    const selB = document.getElementById('selectBerth');
+    const selR = document.getElementById('selectRoute');
+    if (selB) selB.value = berth;
+    if (selR) selR.value = route;
+    onSelectorChange();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-async function saveCellCargo() {
-    const cargoType = document.getElementById('modalCargoType').value;
-    const cargoCategory = document.getElementById('modalCargoCategory').value;
-    const tphVal = (document.getElementById('modalTph').value || '').trim();
+function renderSavedTable() {
+    document.getElementById('savedHead').innerHTML = buildGroupedCargoHeader(true, CAN_DELETE);
+    const body = document.getElementById('savedBody');
+    const flatCols = getFlatCols();
 
-    if (!cargoType || !cargoCategory) {
-        Swal.fire('Validation', 'Please select Cargo Type and Cargo Category.', 'warning');
+    const filterBerth = (document.getElementById('filterBerth').value || '').trim();
+    const selBerth = document.getElementById('selectBerth') ? document.getElementById('selectBerth').value : '';
+    const selRoute = document.getElementById('selectRoute') ? document.getElementById('selectRoute').value : '';
+
+    const visibleRows = (state.rows || []).filter(r =>
+        !filterBerth || r.berth_used === filterBerth
+    );
+
+    if (!visibleRows.length) {
+        body.innerHTML = `<tr><td colspan="${2 + flatCols.length + (CAN_DELETE ? 1 : 0)}" style="padding:20px;text-align:center;">No saved TPH entries found. Select a Berth &amp; Route above to add one.</td></tr>`;
         return;
     }
-    if (!tphVal || Number(tphVal) <= 0) {
-        Swal.fire('Validation', 'Please enter a positive TPH value.', 'warning');
-        return;
+
+    const htmlRows = [];
+    let idx = 0;
+    while (idx < visibleRows.length) {
+        const berthName = visibleRows[idx].berth_used;
+        let spanEnd = idx;
+        while (spanEnd + 1 < visibleRows.length && visibleRows[spanEnd + 1].berth_used === berthName) {
+            spanEnd++;
+        }
+        const spanLen = spanEnd - idx + 1;
+
+        for (let pos = idx; pos <= spanEnd; pos++) {
+            const r = visibleRows[pos];
+            const isLast = pos === spanEnd;
+            const isSelected = r.berth_used === selBerth && r.route_used === selRoute;
+            const cvals = r.cargo_values || {};
+
+            let tr = `<tr class="saved-row ${isLast ? 'berth-end' : ''} ${isSelected ? 'active-pair' : ''}"
+                          onclick="selectPairFromTable('${escapeHtml(r.berth_used)}', '${escapeHtml(r.route_used)}')">`;
+            if (pos === idx) {
+                tr += `<td class="col-berth" rowspan="${spanLen}" onclick="event.stopPropagation()">${escapeHtml(berthName)}</td>`;
+            }
+            tr += `<td class="col-route">${escapeHtml(r.route_used)}</td>`;
+
+            for (const col of flatCols) {
+                const val = (cvals[col.cargo_type] || {})[col.cargo_category];
+                tr += `<td class="cargo-cell">${escapeHtml(val == null ? '-' : val)}</td>`;
+            }
+
+            if (CAN_DELETE) {
+                tr += `<td class="del-cell" onclick="event.stopPropagation()">
+                    <button type="button" class="btn-del-row" onclick="deleteSavedRow(${r.id}, '${escapeHtml(r.berth_used)}', '${escapeHtml(r.route_used)}')" title="Delete">&times;</button>
+                </td>`;
+            }
+            tr += '</tr>';
+            htmlRows.push(tr);
+        }
+        idx = spanEnd + 1;
     }
 
-    const btn = document.getElementById('modalSaveBtn');
+    body.innerHTML = htmlRows.join('');
+}
+
+async function saveSelectedTph() {
+    if (!CAN_EDIT) return;
+    const berth = document.getElementById('selectBerth').value;
+    const route = document.getElementById('selectRoute').value;
+    if (!berth || !route) return;
+
+    const btn = document.getElementById('saveTphBtn');
     btn.disabled = true;
     try {
-        const res = await fetch('/api/module/BRN01/cell/save', {
+        const res = await fetch('/api/module/BRN01/save', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-                berth_used: activeTarget.berth,
-                route_used: activeTarget.route,
-                cargo_type: cargoType,
-                cargo_category: cargoCategory,
-                tph: tphVal,
-                berth_filter: document.getElementById('berthFilter').value || '',
+                berth_used: berth,
+                route_used: route,
+                cargo_values: draftValues,
             }),
         });
         const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Failed to save cargo TPH');
-        matrixState = data;
-        closeCargoModal();
-        populateBerthFilter();
-        renderMatrix();
+        if (!res.ok) throw new Error(data.error || 'Save failed');
+        state = data;
+        populateDropdowns();
+        document.getElementById('selectBerth').value = berth;
+        document.getElementById('selectRoute').value = route;
+        loadDraftFromSelector();
+        renderSavedTable();
+        Swal.fire({
+            icon: 'success',
+            title: 'Saved',
+            text: `TPH saved for ${berth} — ${route}.`,
+            timer: 1400,
+            showConfirmButton: false,
+        });
     } catch (err) {
         Swal.fire('Error', err.message || 'Save failed.', 'error');
     } finally {
@@ -582,58 +637,54 @@ async function saveCellCargo() {
     }
 }
 
-async function deleteCellCargo(berth, route, ctype, ccat) {
+async function deleteSavedRow(id, berth, route) {
+    const confirmRes = await Swal.fire({
+        icon: 'warning',
+        title: 'Delete TPH entry?',
+        text: `Remove "${berth} — ${route}" from saved norms?`,
+        showCancelButton: true,
+        confirmButtonColor: '#dc2626',
+        confirmButtonText: 'Delete',
+    });
+    if (!confirmRes.isConfirmed) return;
+
     try {
-        const res = await fetch('/api/module/BRN01/cell/delete', {
+        const res = await fetch('/api/module/BRN01/delete', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                berth_used: berth,
-                route_used: route,
-                cargo_type: ctype,
-                cargo_category: ccat,
-                berth_filter: document.getElementById('berthFilter').value || '',
-            }),
+            body: JSON.stringify({ id }),
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Delete failed');
-        matrixState = data;
-        populateBerthFilter();
-        renderMatrix();
+        state = data;
+        populateDropdowns();
+        loadDraftFromSelector();
+        renderSavedTable();
     } catch (err) {
-        Swal.fire('Error', err.message || 'Remove failed.', 'error');
+        Swal.fire('Error', err.message || 'Delete failed.', 'error');
     }
 }
 
-async function loadMatrix() {
-    const berth = document.getElementById('berthFilter').value || '';
-    const url = '/api/module/BRN01/data' + (berth ? `?berth=${encodeURIComponent(berth)}` : '');
+async function loadData() {
     try {
-        const res = await fetch(url);
+        const res = await fetch('/api/module/BRN01/data');
         const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Failed to load Berth Route matrix');
-        matrixState = data;
-        populateBerthFilter();
-        renderMatrix();
+        if (!res.ok) throw new Error(data.error || 'Failed to load data');
+        state = data;
+        populateDropdowns();
+        loadDraftFromSelector();
+        renderSavedTable();
     } catch (err) {
-        Swal.fire('Error', err.message || 'Unable to load matrix.', 'error');
+        Swal.fire('Error', err.message || 'Unable to load Berth & Route norms.', 'error');
     }
 }
 
 function downloadExcel() {
-    const berth = document.getElementById('berthFilter').value || '';
-    const route = document.getElementById('routeFilter').value || '';
-    const params = new URLSearchParams();
-    if (berth) params.set('berth', berth);
-    if (route) params.set('route', route);
-    const qs = params.toString();
-    window.location.href = '/api/module/BRN01/excel' + (qs ? `?${qs}` : '');
+    const berth = document.getElementById('filterBerth').value || '';
+    const qs = berth ? `?berth=${encodeURIComponent(berth)}` : '';
+    window.location.href = '/api/module/BRN01/excel' + qs;
 }
 
-document.getElementById('modalTph').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') saveCellCargo();
-    if (e.key === 'Escape') closeCargoModal();
-});
-document.addEventListener('DOMContentLoaded', () => loadMatrix());
+document.addEventListener('DOMContentLoaded', () => loadData());
 </script>
 {% endblock %}

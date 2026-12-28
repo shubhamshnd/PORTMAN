@@ -157,78 +157,93 @@ def _normalize_tph(val):
         return s
 
 
-def _flatten_cargo_values(cargo_values):
-    """Convert JSONB {cargo_type: {cargo_category: tph}} into sorted entry list."""
-    entries = []
-    if not isinstance(cargo_values, dict):
-        return entries
-    for ctype, cats in cargo_values.items():
-        if not isinstance(cats, dict):
+def _sanitize_cargo_values(raw_values):
+    """Normalize nested {cargo_type: {cargo_category: tph}} JSONB dict."""
+    cleaned = {}
+    if not isinstance(raw_values, dict):
+        return cleaned
+
+    for ctype, cats in raw_values.items():
+        ctype_str = str(ctype or "").strip()
+        if not ctype_str or not isinstance(cats, dict):
             continue
+        cat_dict = {}
         for ccat, val in cats.items():
-            norm_val = _normalize_tph(val)
-            if norm_val is None:
+            ccat_str = str(ccat or "").strip()
+            if not ccat_str:
                 continue
-            entries.append({
-                "cargo_type": str(ctype).strip(),
-                "cargo_category": str(ccat).strip(),
-                "tph": norm_val,
-            })
-    entries.sort(key=lambda e: (e["cargo_type"].upper(), e["cargo_category"].upper()))
-    return entries
+            norm_val = _normalize_tph(val)
+            if norm_val is not None:
+                cat_dict[ccat_str] = norm_val
+        if cat_dict:
+            cleaned[ctype_str] = cat_dict
+    return cleaned
 
 
 def get_matrix_data(berth_filter=None, route_filter=None):
-    """Build Berth (rows) x Route (columns) matrix dynamically from DB masters and JSONB norms."""
+    """Fetch dynamic berths, routes, cargo groups, saved JSONB rows, and (berth, route) lookup."""
     conn = get_db()
     try:
         ensure_brn_table(conn)
-        all_berths = get_dynamic_berths(conn=conn)
-        all_routes = get_dynamic_routes(conn=conn)
+        berths = get_dynamic_berths(conn=conn)
+        routes = get_dynamic_routes(conn=conn)
         cargo_groups = get_dynamic_cargo_columns(conn=conn)
 
-        berth_canonical = {b["berth_name"].upper(): b["berth_name"] for b in all_berths}
-        route_canonical = {r["route_name"].upper(): r["route_name"] for r in all_routes}
+        berth_canon = {b["berth_name"].upper(): b["berth_name"] for b in berths}
+        route_order = {r["route_name"].upper(): idx for idx, r in enumerate(routes)}
+        route_canon = {r["route_name"].upper(): r["route_name"] for r in routes}
 
         cur = get_cursor(conn)
         cur.execute("""
-            SELECT berth_used, route_used, COALESCE(cargo_values, '{}'::jsonb) AS cargo_values
+            SELECT
+                id,
+                row_order,
+                berth_used,
+                route_used,
+                COALESCE(cargo_values, '{}'::jsonb) AS cargo_values,
+                updated_by,
+                updated_at
             FROM operation_berth_route_norms
+            ORDER BY id
         """)
-        norm_rows = cur.fetchall()
+        raw_rows = [dict(r) for r in cur.fetchall()]
         cur.close()
 
-        cells = {}
-        for nr in norm_rows:
-            b_key = (nr["berth_used"] or "").strip().upper()
-            r_key = (nr["route_used"] or "").strip().upper()
-            b_name = berth_canonical.get(b_key)
-            r_name = route_canonical.get(r_key)
-            if not b_name or not r_name:
-                continue
-            entries = _flatten_cargo_values(nr["cargo_values"])
-            if not entries:
-                continue
-            cells.setdefault(b_name, {})[r_name] = entries
+        lookup = {}
+        all_rows = []
+        for r in raw_rows:
+            b_name = berth_canon.get((r["berth_used"] or "").strip().upper(), (r["berth_used"] or "").strip())
+            r_name = route_canon.get((r["route_used"] or "").strip().upper(), (r["route_used"] or "").strip())
+            cvals = r["cargo_values"] if isinstance(r["cargo_values"], dict) else {}
+            r["berth_used"] = b_name
+            r["route_used"] = r_name
+            r["cargo_values"] = cvals
+            if r.get("updated_at"):
+                r["updated_at"] = r["updated_at"].strftime("%d-%m-%Y %H:%M")
+
+            lookup.setdefault(b_name, {})[r_name] = cvals
+            all_rows.append(r)
+
+        all_rows.sort(key=lambda r: (
+            _berth_sort_key(r["berth_used"]),
+            route_order.get(r["route_used"].upper(), 9999),
+            r["route_used"].upper(),
+        ))
 
         b_filter = (berth_filter or "").strip().upper()
         r_filter = (route_filter or "").strip().upper()
-
-        visible_berths = [
-            b for b in all_berths
-            if not b_filter or b["berth_name"].upper() == b_filter
-        ]
-        visible_routes = [
-            r for r in all_routes
-            if not r_filter or r_filter in r["route_name"].upper() or r_filter in r["description"].upper()
+        filtered_rows = [
+            r for r in all_rows
+            if (not b_filter or r["berth_used"].upper() == b_filter)
+            and (not r_filter or r["route_used"].upper() == r_filter)
         ]
 
         return {
-            "berths": visible_berths,
-            "all_berths": [b["berth_name"] for b in all_berths],
-            "routes": visible_routes,
+            "berths": berths,
+            "routes": routes,
             "cargo_groups": cargo_groups,
-            "cells": cells,
+            "rows": filtered_rows,
+            "lookup": lookup,
         }
     finally:
         conn.close()
@@ -250,16 +265,9 @@ def _resolve_master_names(conn, berth_used, route_used):
     return b_canon, r_canon
 
 
-def upsert_cell_cargo_norm(berth_used, route_used, cargo_type, cargo_category, tph, username=None):
-    """Add or update a single (cargo_type, cargo_category, tph) norm inside (berth, route) JSONB."""
-    ctype = (cargo_type or "").strip()
-    ccat = (cargo_category or "").strip()
-    norm_tph = _normalize_tph(tph)
-    if not ctype or not ccat:
-        raise ValueError("Cargo Type and Cargo Category are required.")
-    if norm_tph is None or (isinstance(norm_tph, (int, float)) and norm_tph <= 0):
-        raise ValueError("TPH must be a positive number.")
-
+def save_berth_route_cargo_values(berth_used, route_used, cargo_values, username=None):
+    """Upsert JSONB cargo_values for a selected (berth_used, route_used)."""
+    cleaned = _sanitize_cargo_values(cargo_values)
     conn = get_db()
     try:
         ensure_brn_table(conn)
@@ -267,19 +275,13 @@ def upsert_cell_cargo_norm(berth_used, route_used, cargo_type, cargo_category, t
         cur = get_cursor(conn)
 
         cur.execute("""
-            SELECT id, COALESCE(cargo_values, '{}'::jsonb) AS cargo_values
-            FROM operation_berth_route_norms
+            SELECT id FROM operation_berth_route_norms
             WHERE UPPER(TRIM(berth_used)) = UPPER(TRIM(%s))
               AND UPPER(TRIM(route_used)) = UPPER(TRIM(%s))
             ORDER BY id
             LIMIT 1
         """, (b_canon, r_canon))
         existing = cur.fetchone()
-
-        cvals = dict(existing["cargo_values"]) if existing and isinstance(existing["cargo_values"], dict) else {}
-        cat_dict = dict(cvals.get(ctype) or {}) if isinstance(cvals.get(ctype), dict) else {}
-        cat_dict[ccat] = norm_tph
-        cvals[ctype] = cat_dict
 
         if existing:
             cur.execute("""
@@ -290,17 +292,21 @@ def upsert_cell_cargo_norm(berth_used, route_used, cargo_type, cargo_category, t
                     updated_by   = %s,
                     updated_at   = NOW()
                 WHERE id = %s
-            """, (b_canon, r_canon, json.dumps(cvals), username, existing["id"]))
+            """, (b_canon, r_canon, json.dumps(cleaned), username, existing["id"]))
+            row_id = existing["id"]
         else:
             cur.execute("""
                 INSERT INTO operation_berth_route_norms (
                     row_order, berth_used, route_used, cargo_values, is_default, created_by, updated_by
                 )
                 VALUES (0, %s, %s, %s::jsonb, FALSE, %s, %s)
-            """, (b_canon, r_canon, json.dumps(cvals), username, username))
+                RETURNING id
+            """, (b_canon, r_canon, json.dumps(cleaned), username, username))
+            row_id = cur.fetchone()["id"]
 
         conn.commit()
         cur.close()
+        return row_id
     except Exception:
         conn.rollback()
         raise
@@ -308,56 +314,17 @@ def upsert_cell_cargo_norm(berth_used, route_used, cargo_type, cargo_category, t
         conn.close()
 
 
-def delete_cell_cargo_norm(berth_used, route_used, cargo_type, cargo_category, username=None):
-    """Remove a single (cargo_type, cargo_category) entry from a (berth, route) JSONB cell."""
-    ctype = (cargo_type or "").strip()
-    ccat = (cargo_category or "").strip()
-    if not ctype or not ccat:
-        raise ValueError("Cargo Type and Cargo Category are required.")
-
+def delete_berth_route_row(row_id):
+    """Delete a saved berth-route row by id."""
     conn = get_db()
     try:
         ensure_brn_table(conn)
         cur = get_cursor(conn)
-        cur.execute("""
-            SELECT id, COALESCE(cargo_values, '{}'::jsonb) AS cargo_values
-            FROM operation_berth_route_norms
-            WHERE UPPER(TRIM(berth_used)) = UPPER(TRIM(%s))
-              AND UPPER(TRIM(route_used)) = UPPER(TRIM(%s))
-            ORDER BY id
-            LIMIT 1
-        """, (berth_used, route_used))
-        existing = cur.fetchone()
-        if not existing:
-            cur.close()
-            return 0
-
-        cvals = dict(existing["cargo_values"]) if isinstance(existing["cargo_values"], dict) else {}
-        removed = 0
-        if isinstance(cvals.get(ctype), dict) and ccat in cvals[ctype]:
-            cat_dict = dict(cvals[ctype])
-            del cat_dict[ccat]
-            if cat_dict:
-                cvals[ctype] = cat_dict
-            else:
-                del cvals[ctype]
-            removed = 1
-
-        if removed:
-            if cvals:
-                cur.execute("""
-                    UPDATE operation_berth_route_norms
-                    SET cargo_values = %s::jsonb,
-                        updated_by   = %s,
-                        updated_at   = NOW()
-                    WHERE id = %s
-                """, (json.dumps(cvals), username, existing["id"]))
-            else:
-                cur.execute("DELETE FROM operation_berth_route_norms WHERE id = %s", (existing["id"],))
-            conn.commit()
-
+        cur.execute("DELETE FROM operation_berth_route_norms WHERE id = %s", (int(row_id),))
+        deleted = cur.rowcount
+        conn.commit()
         cur.close()
-        return removed
+        return deleted
     except Exception:
         conn.rollback()
         raise

@@ -61,9 +61,9 @@ def brn01_data():
     return jsonify(payload)
 
 
-@bp.route("/api/module/BRN01/cell/save", methods=["POST"])
+@bp.route("/api/module/BRN01/save", methods=["POST"])
 @login_required
-def brn01_cell_save():
+def brn01_save():
     perms = _get_perms()
     if not _can_edit(perms):
         return jsonify({"error": "No edit permission for BRN01"}), 403
@@ -71,18 +71,19 @@ def brn01_cell_save():
     data = request.get_json(silent=True) or {}
     berth_used = (data.get("berth_used") or "").strip()
     route_used = (data.get("route_used") or "").strip()
-    cargo_type = (data.get("cargo_type") or "").strip()
-    cargo_category = (data.get("cargo_category") or "").strip()
-    tph = data.get("tph")
+    cargo_values = data.get("cargo_values")
     username = session.get("username") or "unknown"
 
+    if not berth_used or not route_used:
+        return jsonify({"error": "Berth and Route are required."}), 400
+    if not isinstance(cargo_values, dict):
+        return jsonify({"error": "cargo_values must be an object."}), 400
+
     try:
-        model.upsert_cell_cargo_norm(
+        row_id = model.save_berth_route_cargo_values(
             berth_used=berth_used,
             route_used=route_used,
-            cargo_type=cargo_type,
-            cargo_category=cargo_category,
-            tph=tph,
+            cargo_values=cargo_values,
             username=username,
         )
     except ValueError as exc:
@@ -93,38 +94,27 @@ def brn01_cell_save():
         route_filter=(data.get("route_filter") or "").strip() or None,
     )
     payload["permissions"] = perms
+    payload["saved_id"] = row_id
     return jsonify(payload)
 
 
-@bp.route("/api/module/BRN01/cell/delete", methods=["POST"])
+@bp.route("/api/module/BRN01/delete", methods=["POST"])
 @login_required
-def brn01_cell_delete():
+def brn01_delete():
     perms = _get_perms()
-    if not perms or not (perms.get("can_delete") or perms.get("can_edit")):
-        return jsonify({"error": "No delete/edit permission for BRN01"}), 403
+    if not perms or not perms.get("can_delete"):
+        return jsonify({"error": "No delete permission for BRN01"}), 403
 
     data = request.get_json(silent=True) or {}
-    berth_used = (data.get("berth_used") or "").strip()
-    route_used = (data.get("route_used") or "").strip()
-    cargo_type = (data.get("cargo_type") or "").strip()
-    cargo_category = (data.get("cargo_category") or "").strip()
-    username = session.get("username") or "unknown"
+    row_id = data.get("id")
+    if not row_id:
+        return jsonify({"error": "id is required"}), 400
 
-    try:
-        deleted = model.delete_cell_cargo_norm(
-            berth_used=berth_used,
-            route_used=route_used,
-            cargo_type=cargo_type,
-            cargo_category=cargo_category,
-            username=username,
-        )
-    except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
+    deleted = model.delete_berth_route_row(row_id)
+    if not deleted:
+        return jsonify({"error": "Row not found"}), 404
 
-    payload = model.get_matrix_data(
-        berth_filter=(data.get("berth_filter") or "").strip() or None,
-        route_filter=(data.get("route_filter") or "").strip() or None,
-    )
+    payload = model.get_matrix_data()
     payload["permissions"] = perms
     payload["deleted_count"] = deleted
     return jsonify(payload)
@@ -140,9 +130,8 @@ def brn01_excel():
     berth = request.args.get("berth", "").strip() or None
     route = request.args.get("route", "").strip() or None
     payload = model.get_matrix_data(berth_filter=berth, route_filter=route)
-    berths = payload["berths"]
-    routes = payload["routes"]
-    cells = payload["cells"]
+    groups = payload["cargo_groups"]
+    rows = payload["rows"]
 
     wb = Workbook()
     ws = wb.active
@@ -151,46 +140,87 @@ def brn01_excel():
     thin = Side(style="thin", color="334155")
     border = Border(left=thin, right=thin, top=thin, bottom=thin)
     hdr_fill = PatternFill(start_color="D9E1F2", end_color="D9E1F2", fill_type="solid")
-    berth_fill = PatternFill(start_color="F8FAFC", end_color="F8FAFC", fill_type="solid")
+    subhdr_fill = PatternFill(start_color="FFF2CC", end_color="FFF2CC", fill_type="solid")
 
-    hdr_berth = ws.cell(row=1, column=1, value="Berth Used")
-    hdr_berth.font = Font(name="Calibri", size=11, bold=True)
-    hdr_berth.fill = hdr_fill
-    hdr_berth.alignment = Alignment(horizontal="center", vertical="center")
-    hdr_berth.border = border
+    ws.merge_cells("A1:A2")
+    ws["A1"] = "Berth Used"
+    ws.merge_cells("B1:B2")
+    ws["B1"] = "Route Used"
 
-    for idx, rt in enumerate(routes, start=2):
-        c = ws.cell(row=1, column=idx, value=rt["route_name"])
-        c.font = Font(name="Calibri", size=11, bold=True)
-        c.fill = hdr_fill
-        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-        c.border = border
-    ws.row_dimensions[1].height = 24
+    col_cursor = 3
+    flat_cols = []
+    for grp in groups:
+        cats = grp["categories"]
+        if not cats:
+            continue
+        start_col = col_cursor
+        end_col = col_cursor + len(cats) - 1
+        if end_col > start_col:
+            ws.merge_cells(start_row=1, start_column=start_col, end_row=1, end_column=end_col)
+        top_cell = ws.cell(row=1, column=start_col, value=grp["cargo_type"])
+        top_cell.font = Font(name="Calibri", size=11, bold=True)
+        top_cell.fill = hdr_fill
+        top_cell.alignment = Alignment(horizontal="center", vertical="center")
 
-    for r_idx, b in enumerate(berths, start=2):
-        b_name = b["berth_name"]
-        b_cell = ws.cell(row=r_idx, column=1, value=b_name)
-        b_cell.font = Font(name="Calibri", size=10, bold=True)
-        b_cell.fill = berth_fill
-        b_cell.alignment = Alignment(horizontal="center", vertical="center")
-        b_cell.border = border
+        for cat in cats:
+            sub_cell = ws.cell(row=2, column=col_cursor, value=cat)
+            sub_cell.font = Font(name="Calibri", size=10, bold=True)
+            sub_cell.fill = subhdr_fill
+            sub_cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            flat_cols.append((grp["cargo_type"], cat))
+            col_cursor += 1
 
-        max_lines = 1
-        b_map = cells.get(b_name, {})
-        for c_idx, rt in enumerate(routes, start=2):
-            entries = b_map.get(rt["route_name"], [])
-            text = "\n".join(f"{e['cargo_type']}, {e['cargo_category']}, {e['tph']}" for e in entries)
-            max_lines = max(max_lines, len(entries) or 1)
-            cell = ws.cell(row=r_idx, column=c_idx, value=text or "-")
-            cell.font = Font(name="Calibri", size=10)
-            cell.alignment = Alignment(horizontal="left" if entries else "center", vertical="top", wrap_text=True)
+    total_cols = max(2, col_cursor - 1)
+    for r_idx in (1, 2):
+        for c_idx in range(1, total_cols + 1):
+            cell = ws.cell(row=r_idx, column=c_idx)
             cell.border = border
+            if c_idx <= 2:
+                cell.fill = hdr_fill
+                cell.font = Font(name="Calibri", size=11, bold=True)
+                cell.alignment = Alignment(horizontal="center", vertical="center")
 
-        ws.row_dimensions[r_idx].height = max(22, max_lines * 15)
+    ws.row_dimensions[1].height = 24
+    ws.row_dimensions[2].height = 28
+
+    start_row = 3
+    idx = 0
+    while idx < len(rows):
+        berth_name = rows[idx]["berth_used"]
+        span_end = idx
+        while span_end + 1 < len(rows) and rows[span_end + 1]["berth_used"] == berth_name:
+            span_end += 1
+
+        excel_start = start_row + idx
+        excel_end = start_row + span_end
+
+        for offset in range(idx, span_end + 1):
+            r_data = rows[offset]
+            excel_r = start_row + offset
+            ws.cell(row=excel_r, column=1, value=berth_name).alignment = Alignment(horizontal="center", vertical="center")
+            ws.cell(row=excel_r, column=2, value=r_data["route_used"]).alignment = Alignment(horizontal="left", vertical="center")
+
+            cvals = r_data.get("cargo_values") or {}
+            for c_offset, (ctype, ccat) in enumerate(flat_cols):
+                val = (cvals.get(ctype) or {}).get(ccat)
+                cell = ws.cell(row=excel_r, column=3 + c_offset, value=val if val is not None else "-")
+                cell.alignment = Alignment(horizontal="center", vertical="center")
+
+            for c_idx in range(1, total_cols + 1):
+                c = ws.cell(row=excel_r, column=c_idx)
+                c.font = Font(name="Calibri", size=10)
+                c.border = border
+            ws.row_dimensions[excel_r].height = 20
+
+        if excel_end > excel_start:
+            ws.merge_cells(start_row=excel_start, start_column=1, end_row=excel_end, end_column=1)
+
+        idx = span_end + 1
 
     ws.column_dimensions["A"].width = 14
-    for c_idx in range(2, len(routes) + 2):
-        ws.column_dimensions[get_column_letter(c_idx)].width = 24
+    ws.column_dimensions["B"].width = 20
+    for c_idx in range(3, total_cols + 1):
+        ws.column_dimensions[get_column_letter(c_idx)].width = 14
 
     buf = io.BytesIO()
     wb.save(buf)
