@@ -3,56 +3,17 @@ import re
 
 from database import get_db, get_cursor
 
-DEFAULT_BERTH_ROUTES = [
-    ("Berth 1", "C-131"),
-    ("Berth 1", "C-131 A"),
-    ("Berth 1", "By Road"),
-    ("Berth 4", "C-131"),
-    ("Berth 4", "C-131 A"),
-    ("Berth 4", "By Road"),
-    ("Berth 6", "Stacker/Shed Route"),
-    ("Berth 6", "C-131"),
-    ("Berth 6", "C-131 A"),
-    ("Berth 6", "C-131 E/ C-131 F"),
-    ("Berth 6", "C-131 C / C-131 D"),
-    ("Berth 7", "Stacker/Shed Route"),
-    ("Berth 7", "C-131"),
-    ("Berth 7", "C-131 A"),
-    ("Berth 7", "C-131 E/ C-131 F"),
-    ("Berth 7", "C-131 C / C-131 D"),
-    ("Berth 8", "Stacker/Shed Route"),
-    ("Berth 8", "C-131"),
-    ("Berth 8", "C-131 A"),
-    ("Berth 8", "C-131 C / C-131 D"),
-    ("Berth 9", "Stacker/Shed Route"),
-    ("Berth 9", "C-131"),
-    ("Berth 9", "C-131 A"),
-    ("Berth 9", "C-131 C / C-131 D"),
-    ("Berth 9", "LS -5"),
-]
-
-_BERTH_ORDER = {
-    "BERTH 1": 1,
-    "BERTH 4": 4,
-    "BERTH 6": 6,
-    "BERTH 7": 7,
-    "BERTH 8": 8,
-    "BERTH 9": 9,
-}
-
 
 def _berth_sort_key(berth_name):
     upper = (berth_name or "").strip().upper()
-    if upper in _BERTH_ORDER:
-        return (0, _BERTH_ORDER[upper], upper)
     m = re.search(r"(\d+)", upper)
     if m:
-        return (1, int(m.group(1)), upper)
-    return (2, 9999, upper)
+        return (0, int(m.group(1)), upper)
+    return (1, 9999, upper)
 
 
 def ensure_brn_table(conn):
-    """Ensure table exists and seed initial hardcoded Berth & Route rows once."""
+    """Ensure the JSONB table operation_berth_route_norms exists."""
     cur = get_cursor(conn)
     cur.execute("""
         CREATE TABLE IF NOT EXISTS operation_berth_route_norms (
@@ -73,25 +34,61 @@ def ensure_brn_table(conn):
         CREATE INDEX IF NOT EXISTS ix_operation_berth_route_norms_berth
         ON operation_berth_route_norms (berth_used, row_order, id)
     """)
-
-    cur.execute("SELECT COUNT(*) AS cnt FROM operation_berth_route_norms")
-    cnt = cur.fetchone()["cnt"]
-    if cnt == 0:
-        for idx, (berth, route) in enumerate(DEFAULT_BERTH_ROUTES, start=1):
-            cur.execute("""
-                INSERT INTO operation_berth_route_norms (
-                    row_order, berth_used, route_used, cargo_values, is_default, created_by
-                )
-                VALUES (%s, %s, %s, '{}'::jsonb, TRUE, 'system')
-                ON CONFLICT (berth_used, route_used) DO NOTHING
-            """, (idx, berth, route))
-
     conn.commit()
     cur.close()
 
 
+def get_dynamic_berths(conn=None):
+    """Fetch berths dynamically from port_berth_master (no hardcoding)."""
+    owns_conn = conn is None
+    if owns_conn:
+        conn = get_db()
+
+    try:
+        cur = get_cursor(conn)
+        cur.execute("""
+            SELECT id, TRIM(berth_name) AS berth_name
+            FROM port_berth_master
+            WHERE NULLIF(TRIM(berth_name), '') IS NOT NULL
+            ORDER BY NULLIF(berth_sequence, 0) NULLS LAST, id
+        """)
+        rows = [dict(r) for r in cur.fetchall()]
+        cur.close()
+        rows.sort(key=lambda r: _berth_sort_key(r["berth_name"]))
+        return rows
+    finally:
+        if owns_conn:
+            conn.close()
+
+
+def get_dynamic_routes(conn=None):
+    """Fetch active conveyor routes dynamically from conveyor_routes (no hardcoding)."""
+    owns_conn = conn is None
+    if owns_conn:
+        conn = get_db()
+
+    try:
+        cur = get_cursor(conn)
+        cur.execute("""
+            SELECT
+                id,
+                TRIM(route_name) AS route_name,
+                TRIM(COALESCE(description, '')) AS description
+            FROM conveyor_routes
+            WHERE COALESCE(is_active, 1) = 1
+              AND NULLIF(TRIM(route_name), '') IS NOT NULL
+            ORDER BY id
+        """)
+        rows = [dict(r) for r in cur.fetchall()]
+        cur.close()
+        return rows
+    finally:
+        if owns_conn:
+            conn.close()
+
+
 def get_dynamic_cargo_columns(conn=None):
-    """Fetch cargo_type and cargo_category dynamically from vessel_cargo (never hardcoded)."""
+    """Fetch cargo_type and cargo_category dynamically from vessel_cargo (+ DPR HMGP slot)."""
     owns_conn = conn is None
     if owns_conn:
         conn = get_db()
@@ -126,7 +123,6 @@ def get_dynamic_cargo_columns(conn=None):
                 groups_map[ctype].append(ccat)
 
         # Match DPR canonical category handling: ensure HMGP under IBRM is present
-        # even when no HMGP row exists yet in vessel_cargo.
         for ctype, ccat in (("IBRM", "HMGP"),):
             if ctype not in groups_map:
                 groups_map[ctype] = []
@@ -146,15 +142,11 @@ def get_dynamic_cargo_columns(conn=None):
             conn.close()
 
 
-def _normalize_cell_value(val):
-    """Convert blank/'-' to None (omitted), numeric text to int/float, otherwise stripped text."""
-    if val is None:
-        return None
-    if isinstance(val, bool):
+def _normalize_tph(val):
+    if val is None or isinstance(val, bool):
         return None
     if isinstance(val, (int, float)):
         return int(val) if isinstance(val, float) and val.is_integer() else val
-
     s = str(val).strip()
     if not s or s == "-":
         return None
@@ -165,138 +157,150 @@ def _normalize_cell_value(val):
         return s
 
 
-def _sanitize_cargo_values(raw_values):
-    """Normalize nested {cargo_type: {cargo_category: value}} JSONB dict."""
-    cleaned = {}
-    if not isinstance(raw_values, dict):
-        return cleaned
-
-    for ctype, cats in raw_values.items():
-        ctype_str = str(ctype or "").strip()
-        if not ctype_str or not isinstance(cats, dict):
+def _flatten_cargo_values(cargo_values):
+    """Convert JSONB {cargo_type: {cargo_category: tph}} into sorted entry list."""
+    entries = []
+    if not isinstance(cargo_values, dict):
+        return entries
+    for ctype, cats in cargo_values.items():
+        if not isinstance(cats, dict):
             continue
-        cat_dict = {}
         for ccat, val in cats.items():
-            ccat_str = str(ccat or "").strip()
-            if not ccat_str:
+            norm_val = _normalize_tph(val)
+            if norm_val is None:
                 continue
-            norm_val = _normalize_cell_value(val)
-            if norm_val is not None:
-                cat_dict[ccat_str] = norm_val
-        if cat_dict:
-            cleaned[ctype_str] = cat_dict
-    return cleaned
+            entries.append({
+                "cargo_type": str(ctype).strip(),
+                "cargo_category": str(ccat).strip(),
+                "tph": norm_val,
+            })
+    entries.sort(key=lambda e: (e["cargo_type"].upper(), e["cargo_category"].upper()))
+    return entries
 
 
 def get_matrix_data(berth_filter=None, route_filter=None):
-    """Load dynamic cargo columns, berth/route rows with JSONB data, and suggestions."""
+    """Build Berth (rows) x Route (columns) matrix dynamically from DB masters and JSONB norms."""
     conn = get_db()
     try:
         ensure_brn_table(conn)
+        all_berths = get_dynamic_berths(conn=conn)
+        all_routes = get_dynamic_routes(conn=conn)
         cargo_groups = get_dynamic_cargo_columns(conn=conn)
+
+        berth_canonical = {b["berth_name"].upper(): b["berth_name"] for b in all_berths}
+        route_canonical = {r["route_name"].upper(): r["route_name"] for r in all_routes}
 
         cur = get_cursor(conn)
         cur.execute("""
-            SELECT
-                id,
-                row_order,
-                berth_used,
-                route_used,
-                COALESCE(cargo_values, '{}'::jsonb) AS cargo_values,
-                is_default,
-                updated_by,
-                updated_at
+            SELECT berth_used, route_used, COALESCE(cargo_values, '{}'::jsonb) AS cargo_values
             FROM operation_berth_route_norms
-            ORDER BY row_order ASC, id ASC
         """)
-        db_rows = [dict(r) for r in cur.fetchall()]
-
-        # Optional berth suggestions from port_berth_master + existing rows
-        master_berths = []
-        try:
-            cur.execute("""
-                SELECT TRIM(berth_name) AS berth_name
-                FROM port_berth_master
-                WHERE NULLIF(TRIM(berth_name), '') IS NOT NULL
-                ORDER BY berth_sequence NULLS LAST, berth_name
-            """)
-            master_berths = [r["berth_name"] for r in cur.fetchall()]
-        except Exception:
-            conn.rollback()
-
+        norm_rows = cur.fetchall()
         cur.close()
 
-        all_berths = []
-        seen_b = set()
-        for r in db_rows:
-            b = (r.get("berth_used") or "").strip()
-            if b and b.upper() not in seen_b:
-                seen_b.add(b.upper())
-                all_berths.append(b)
-        for b in master_berths:
-            if b and b.upper() not in seen_b:
-                seen_b.add(b.upper())
-                all_berths.append(b)
-
-        all_routes = []
-        seen_r = set()
-        for r in db_rows:
-            rt = (r.get("route_used") or "").strip()
-            if rt and rt.upper() not in seen_r:
-                seen_r.add(rt.upper())
-                all_routes.append(rt)
-
-        # Group contiguously by berth_used in berth order, preserving route order inside each berth
-        db_rows.sort(key=lambda r: (_berth_sort_key(r["berth_used"]), r.get("row_order") or 0, r["id"]))
+        cells = {}
+        for nr in norm_rows:
+            b_key = (nr["berth_used"] or "").strip().upper()
+            r_key = (nr["route_used"] or "").strip().upper()
+            b_name = berth_canonical.get(b_key)
+            r_name = route_canonical.get(r_key)
+            if not b_name or not r_name:
+                continue
+            entries = _flatten_cargo_values(nr["cargo_values"])
+            if not entries:
+                continue
+            cells.setdefault(b_name, {})[r_name] = entries
 
         b_filter = (berth_filter or "").strip().upper()
         r_filter = (route_filter or "").strip().upper()
 
-        filtered = []
-        for r in db_rows:
-            if b_filter and (r.get("berth_used") or "").strip().upper() != b_filter:
-                continue
-            if r_filter and r_filter not in (r.get("route_used") or "").strip().upper():
-                continue
-            r["cargo_values"] = r.get("cargo_values") if isinstance(r.get("cargo_values"), dict) else {}
-            if r.get("updated_at"):
-                r["updated_at"] = r["updated_at"].strftime("%d-%m-%Y %H:%M")
-            filtered.append(r)
+        visible_berths = [
+            b for b in all_berths
+            if not b_filter or b["berth_name"].upper() == b_filter
+        ]
+        visible_routes = [
+            r for r in all_routes
+            if not r_filter or r_filter in r["route_name"].upper() or r_filter in r["description"].upper()
+        ]
 
         return {
+            "berths": visible_berths,
+            "all_berths": [b["berth_name"] for b in all_berths],
+            "routes": visible_routes,
             "cargo_groups": cargo_groups,
-            "rows": filtered,
-            "berths": sorted(all_berths, key=_berth_sort_key),
-            "routes": all_routes,
+            "cells": cells,
         }
     finally:
         conn.close()
 
 
-def save_matrix_rows(items, username=None):
-    """Persist edited JSONB cargo_values for existing berth/route rows."""
+def _resolve_master_names(conn, berth_used, route_used):
+    """Resolve canonical berth_name and route_name from port_berth_master and conveyor_routes."""
+    berths = get_dynamic_berths(conn=conn)
+    routes = get_dynamic_routes(conn=conn)
+    b_map = {b["berth_name"].upper(): b["berth_name"] for b in berths}
+    r_map = {r["route_name"].upper(): r["route_name"] for r in routes}
+
+    b_canon = b_map.get((berth_used or "").strip().upper())
+    r_canon = r_map.get((route_used or "").strip().upper())
+    if not b_canon:
+        raise ValueError(f"Unknown berth '{berth_used}' (not in port_berth_master).")
+    if not r_canon:
+        raise ValueError(f"Unknown route '{route_used}' (not in conveyor_routes).")
+    return b_canon, r_canon
+
+
+def upsert_cell_cargo_norm(berth_used, route_used, cargo_type, cargo_category, tph, username=None):
+    """Add or update a single (cargo_type, cargo_category, tph) norm inside (berth, route) JSONB."""
+    ctype = (cargo_type or "").strip()
+    ccat = (cargo_category or "").strip()
+    norm_tph = _normalize_tph(tph)
+    if not ctype or not ccat:
+        raise ValueError("Cargo Type and Cargo Category are required.")
+    if norm_tph is None or (isinstance(norm_tph, (int, float)) and norm_tph <= 0):
+        raise ValueError("TPH must be a positive number.")
+
     conn = get_db()
-    updated = 0
     try:
         ensure_brn_table(conn)
+        b_canon, r_canon = _resolve_master_names(conn, berth_used, route_used)
         cur = get_cursor(conn)
-        for item in items or []:
-            row_id = item.get("id")
-            if not row_id:
-                continue
-            cleaned = _sanitize_cargo_values(item.get("cargo_values") or {})
+
+        cur.execute("""
+            SELECT id, COALESCE(cargo_values, '{}'::jsonb) AS cargo_values
+            FROM operation_berth_route_norms
+            WHERE UPPER(TRIM(berth_used)) = UPPER(TRIM(%s))
+              AND UPPER(TRIM(route_used)) = UPPER(TRIM(%s))
+            ORDER BY id
+            LIMIT 1
+        """, (b_canon, r_canon))
+        existing = cur.fetchone()
+
+        cvals = dict(existing["cargo_values"]) if existing and isinstance(existing["cargo_values"], dict) else {}
+        cat_dict = dict(cvals.get(ctype) or {}) if isinstance(cvals.get(ctype), dict) else {}
+        cat_dict[ccat] = norm_tph
+        cvals[ctype] = cat_dict
+
+        if existing:
             cur.execute("""
                 UPDATE operation_berth_route_norms
-                SET cargo_values = %s::jsonb,
+                SET berth_used   = %s,
+                    route_used   = %s,
+                    cargo_values = %s::jsonb,
                     updated_by   = %s,
                     updated_at   = NOW()
                 WHERE id = %s
-            """, (json.dumps(cleaned), username, int(row_id)))
-            updated += cur.rowcount
+            """, (b_canon, r_canon, json.dumps(cvals), username, existing["id"]))
+        else:
+            cur.execute("""
+                INSERT INTO operation_berth_route_norms (
+                    row_order, berth_used, route_used, cargo_values, is_default, created_by, updated_by
+                )
+                VALUES (0, %s, %s, %s::jsonb, FALSE, %s, %s)
+            """, (b_canon, r_canon, json.dumps(cvals), username, username))
 
         conn.commit()
         cur.close()
-        return updated
     except Exception:
         conn.rollback()
         raise
@@ -304,59 +308,56 @@ def save_matrix_rows(items, username=None):
         conn.close()
 
 
-def add_berth_route(berth_used, route_used, cargo_values=None, username=None):
-    """Insert a new (berth_used, route_used) option with JSONB cargo_values."""
-    berth = (berth_used or "").strip()
-    route = (route_used or "").strip()
-    if not berth or not route:
-        raise ValueError("Berth Used and Route Used are required.")
+def delete_cell_cargo_norm(berth_used, route_used, cargo_type, cargo_category, username=None):
+    """Remove a single (cargo_type, cargo_category) entry from a (berth, route) JSONB cell."""
+    ctype = (cargo_type or "").strip()
+    ccat = (cargo_category or "").strip()
+    if not ctype or not ccat:
+        raise ValueError("Cargo Type and Cargo Category are required.")
 
-    cleaned = _sanitize_cargo_values(cargo_values or {})
     conn = get_db()
     try:
         ensure_brn_table(conn)
         cur = get_cursor(conn)
         cur.execute("""
-            SELECT id FROM operation_berth_route_norms
+            SELECT id, COALESCE(cargo_values, '{}'::jsonb) AS cargo_values
+            FROM operation_berth_route_norms
             WHERE UPPER(TRIM(berth_used)) = UPPER(TRIM(%s))
               AND UPPER(TRIM(route_used)) = UPPER(TRIM(%s))
-        """, (berth, route))
-        if cur.fetchone():
+            ORDER BY id
+            LIMIT 1
+        """, (berth_used, route_used))
+        existing = cur.fetchone()
+        if not existing:
             cur.close()
-            raise ValueError(f"'{berth}' with route '{route}' already exists.")
+            return 0
 
-        cur.execute("SELECT COALESCE(MAX(row_order), 0) + 1 AS next_ord FROM operation_berth_route_norms")
-        next_ord = cur.fetchone()["next_ord"]
+        cvals = dict(existing["cargo_values"]) if isinstance(existing["cargo_values"], dict) else {}
+        removed = 0
+        if isinstance(cvals.get(ctype), dict) and ccat in cvals[ctype]:
+            cat_dict = dict(cvals[ctype])
+            del cat_dict[ccat]
+            if cat_dict:
+                cvals[ctype] = cat_dict
+            else:
+                del cvals[ctype]
+            removed = 1
 
-        cur.execute("""
-            INSERT INTO operation_berth_route_norms (
-                row_order, berth_used, route_used, cargo_values, is_default, created_by, updated_by
-            )
-            VALUES (%s, %s, %s, %s::jsonb, FALSE, %s, %s)
-            RETURNING id
-        """, (next_ord, berth, route, json.dumps(cleaned), username, username))
-        new_id = cur.fetchone()["id"]
-        conn.commit()
+        if removed:
+            if cvals:
+                cur.execute("""
+                    UPDATE operation_berth_route_norms
+                    SET cargo_values = %s::jsonb,
+                        updated_by   = %s,
+                        updated_at   = NOW()
+                    WHERE id = %s
+                """, (json.dumps(cvals), username, existing["id"]))
+            else:
+                cur.execute("DELETE FROM operation_berth_route_norms WHERE id = %s", (existing["id"],))
+            conn.commit()
+
         cur.close()
-        return new_id
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
-
-
-def delete_berth_route(row_id):
-    """Delete a berth-route row by id."""
-    conn = get_db()
-    try:
-        ensure_brn_table(conn)
-        cur = get_cursor(conn)
-        cur.execute("DELETE FROM operation_berth_route_norms WHERE id = %s", (int(row_id),))
-        deleted = cur.rowcount
-        conn.commit()
-        cur.close()
-        return deleted
+        return removed
     except Exception:
         conn.rollback()
         raise
