@@ -1,0 +1,785 @@
+{% extends "base.html" %}
+
+{% block title %}Berth Route Norms — BRN01{% endblock %}
+
+{% block head %}
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+<style>
+    .module-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 14px;
+        padding-bottom: 10px;
+        border-bottom: 2px solid var(--border-color);
+    }
+
+    .header-left {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+    }
+
+    .header-left h2 {
+        margin: 0;
+        font-size: 18px;
+        color: var(--text-primary);
+    }
+
+    .module-badge {
+        background: #4a90d9;
+        color: #fff;
+        padding: 3px 10px;
+        border-radius: 4px;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.5px;
+    }
+
+    .toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        align-items: flex-end;
+        margin-bottom: 12px;
+        background: var(--bg-secondary);
+        border: 1px solid var(--border-color);
+        border-radius: 6px;
+        padding: 10px 14px;
+    }
+
+    .filter-group {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+    }
+
+    .filter-group label {
+        font-size: 10px;
+        font-weight: 600;
+        color: var(--text-secondary);
+        text-transform: uppercase;
+        letter-spacing: 0.4px;
+    }
+
+    .filter-group select,
+    .filter-group input {
+        height: 30px;
+        padding: 4px 8px;
+        border: 1px solid var(--border-color);
+        border-radius: 4px;
+        background: var(--bg-primary);
+        color: var(--text-primary);
+        font-size: 12px;
+    }
+
+    .btn-op {
+        height: 30px;
+        padding: 0 14px;
+        border: none;
+        border-radius: 4px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+    }
+
+    .btn-op:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+    }
+
+    .btn-primary {
+        background: #2563eb;
+        color: #fff;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+        background: #1d4ed8;
+    }
+
+    .btn-save {
+        background: #107c41;
+        color: #fff;
+    }
+
+    .btn-save:hover:not(:disabled) {
+        background: #0b6a35;
+    }
+
+    .btn-secondary {
+        background: #475569;
+        color: #fff;
+    }
+
+    .btn-secondary:hover:not(:disabled) {
+        background: #334155;
+    }
+
+    .status-strip {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+        margin-bottom: 10px;
+    }
+
+    .pill {
+        font-size: 11px;
+        font-weight: 600;
+        padding: 3px 10px;
+        border-radius: 999px;
+        border: 1px solid var(--border-color);
+        background: var(--bg-secondary);
+        color: var(--text-primary);
+    }
+
+    .pill-dirty {
+        background: #ffedd5;
+        border-color: #fb923c;
+        color: #9a3412;
+        display: none;
+    }
+
+    .matrix-wrap {
+        border: 1px solid #94a3b8;
+        border-radius: 6px;
+        overflow: auto;
+        max-height: calc(100vh - 250px);
+        background: var(--bg-primary);
+    }
+
+    table.matrix-table {
+        border-collapse: separate;
+        border-spacing: 0;
+        width: max-content;
+        min-width: 100%;
+        font-size: 12px;
+    }
+
+    table.matrix-table th,
+    table.matrix-table td {
+        border-right: 1px solid #cbd5e1;
+        border-bottom: 1px solid #cbd5e1;
+        padding: 0;
+    }
+
+    table.matrix-table thead tr:first-child th {
+        position: sticky;
+        top: 0;
+        z-index: 4;
+        height: 32px;
+        box-sizing: border-box;
+        background: #dbeafe;
+        color: #0f172a;
+        font-weight: 700;
+        font-size: 12px;
+        padding: 7px 10px;
+        text-align: center;
+        white-space: nowrap;
+        border-bottom: 1px solid #94a3b8;
+    }
+
+    table.matrix-table thead tr:nth-child(2) th {
+        position: sticky;
+        top: 32px;
+        z-index: 3;
+        background: #fef9c3;
+        color: #0f172a;
+        font-weight: 700;
+        font-size: 11px;
+        padding: 6px 8px;
+        text-align: center;
+        white-space: nowrap;
+        border-bottom: 2px solid #64748b;
+    }
+
+    table.matrix-table th.col-berth,
+    table.matrix-table td.col-berth {
+        position: sticky;
+        left: 0;
+        z-index: 2;
+        min-width: 100px;
+        width: 100px;
+        background: #f8fafc;
+        color: #0f172a;
+        font-weight: 700;
+        text-align: center;
+        padding: 6px 10px;
+        vertical-align: middle;
+        border-right: 1px solid #94a3b8;
+    }
+
+    table.matrix-table th.col-route,
+    table.matrix-table td.col-route {
+        position: sticky;
+        left: 100px;
+        z-index: 2;
+        min-width: 155px;
+        width: 155px;
+        background: #ffffff;
+        color: #0f172a;
+        font-weight: 500;
+        text-align: left;
+        padding: 5px 10px;
+        white-space: nowrap;
+        border-right: 2px solid #64748b;
+    }
+
+    table.matrix-table thead tr:first-child th.col-berth,
+    table.matrix-table thead tr:first-child th.col-route {
+        z-index: 6;
+        background: #dbeafe;
+    }
+
+    table.matrix-table td.cargo-cell {
+        min-width: 96px;
+        background: var(--bg-primary);
+    }
+
+    .cell-input {
+        width: 100%;
+        height: 28px;
+        border: none;
+        background: transparent;
+        text-align: center;
+        font-size: 12px;
+        color: var(--text-primary);
+        padding: 2px 6px;
+        box-sizing: border-box;
+    }
+
+    .cell-input::placeholder {
+        color: #94a3b8;
+    }
+
+    .cell-input:focus {
+        outline: 2px solid #2563eb;
+        outline-offset: -2px;
+        background: #eff6ff;
+        color: #0f172a;
+    }
+
+    .cell-input.is-dirty {
+        background: #fef3c7;
+        color: #92400e;
+        font-weight: 600;
+    }
+
+    .ro-cell {
+        display: block;
+        text-align: center;
+        padding: 5px 6px;
+        color: var(--text-primary);
+    }
+
+    .del-cell {
+        text-align: center;
+        padding: 2px 6px !important;
+        width: 48px;
+        background: var(--bg-primary);
+    }
+
+    .btn-del-row {
+        border: 1px solid #fecaca;
+        background: #fff1f2;
+        color: #dc2626;
+        border-radius: 4px;
+        font-size: 11px;
+        padding: 2px 7px;
+        cursor: pointer;
+    }
+
+    .btn-del-row:hover {
+        background: #fee2e2;
+    }
+
+    tr.berth-end td {
+        border-bottom: 2px solid #64748b !important;
+    }
+
+    .modal-backdrop {
+        position: fixed;
+        inset: 0;
+        background: rgba(15, 23, 42, 0.55);
+        display: none;
+        align-items: center;
+        justify-content: center;
+        z-index: 9999;
+    }
+
+    .modal-backdrop.open {
+        display: flex;
+    }
+
+    .modal-card {
+        background: var(--bg-primary);
+        border: 1px solid var(--border-color);
+        border-radius: 8px;
+        width: 420px;
+        max-width: 92vw;
+        padding: 18px 20px;
+        box-shadow: 0 12px 30px rgba(0, 0, 0, 0.25);
+    }
+
+    .modal-card h3 {
+        margin: 0 0 12px;
+        font-size: 15px;
+        color: var(--text-primary);
+    }
+
+    .modal-field {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        margin-bottom: 12px;
+    }
+
+    .modal-field label {
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--text-secondary);
+    }
+
+    .modal-field input {
+        height: 34px;
+        padding: 6px 10px;
+        border: 1px solid var(--border-color);
+        border-radius: 4px;
+        font-size: 13px;
+        background: var(--bg-secondary);
+        color: var(--text-primary);
+    }
+
+    .modal-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-top: 14px;
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="module-header">
+    <div class="header-left">
+        <span class="module-badge">BRN01</span>
+        <h2>Berth &amp; Route Cargo Matrix</h2>
+    </div>
+</div>
+
+<div class="toolbar">
+    <div class="filter-group">
+        <label for="berthFilter">Berth Used</label>
+        <select id="berthFilter" onchange="loadMatrix()">
+            <option value="">All Berths</option>
+        </select>
+    </div>
+    <div class="filter-group">
+        <label for="routeFilter">Route Used</label>
+        <input type="text" id="routeFilter" placeholder="Filter route..." oninput="renderMatrix()">
+    </div>
+    {% if permissions.can_edit or permissions.can_add %}
+    <button type="button" class="btn-op btn-save" id="saveBtn" onclick="saveChanges()" disabled>
+        Save Changes
+    </button>
+    <button type="button" class="btn-op btn-primary" onclick="openAddModal()">
+        + Add Berth &amp; Route
+    </button>
+    {% endif %}
+    <button type="button" class="btn-op btn-secondary" onclick="downloadExcel()">
+        Download Excel
+    </button>
+</div>
+
+<div class="status-strip">
+    <span class="pill" id="rowCountPill">Rows: 0</span>
+    <span class="pill" id="cargoCountPill">Cargo Columns: 0</span>
+    <span class="pill pill-dirty" id="dirtyPill">Unsaved rows: 0</span>
+</div>
+
+<div class="matrix-wrap">
+    <table class="matrix-table" id="matrixTable">
+        <thead id="matrixHead"></thead>
+        <tbody id="matrixBody">
+            <tr><td style="padding:20px;">Loading Berth &amp; Route matrix...</td></tr>
+        </tbody>
+    </table>
+</div>
+
+<datalist id="berthSuggestions"></datalist>
+<datalist id="routeSuggestions"></datalist>
+
+<div class="modal-backdrop" id="addModal">
+    <div class="modal-card">
+        <h3>Add Berth Position &amp; Route</h3>
+        <div class="modal-field">
+            <label for="newBerthInput">Berth Position / Berth Used</label>
+            <input type="text" id="newBerthInput" list="berthSuggestions" placeholder="e.g. Berth 10 or Berth 6">
+        </div>
+        <div class="modal-field">
+            <label for="newRouteInput">Route Used</label>
+            <input type="text" id="newRouteInput" list="routeSuggestions" placeholder="e.g. C-131 B or By Road">
+        </div>
+        <div class="modal-actions">
+            <button type="button" class="btn-op btn-secondary" onclick="closeAddModal()">Cancel</button>
+            <button type="button" class="btn-op btn-save" onclick="submitNewBerthRoute()">Add Option</button>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const CAN_EDIT = {{ 'true' if (permissions.can_edit or permissions.can_add) else 'false' }};
+const CAN_DELETE = {{ 'true' if permissions.can_delete else 'false' }};
+
+let matrixState = {
+    cargo_groups: [],
+    rows: [],
+    berths: [],
+    routes: [],
+};
+let dirtyRowIds = new Set();
+
+function escapeHtml(val) {
+    return String(val == null ? '' : val)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function getFlatCols() {
+    const cols = [];
+    for (const grp of matrixState.cargo_groups || []) {
+        for (const cat of grp.categories || []) {
+            cols.push({ cargo_type: grp.cargo_type, cargo_category: cat });
+        }
+    }
+    return cols;
+}
+
+function updateStatusStrip(visibleCount) {
+    const flatCols = getFlatCols();
+    document.getElementById('rowCountPill').textContent = `Rows: ${visibleCount}`;
+    document.getElementById('cargoCountPill').textContent = `Cargo Columns (from vessel_cargo): ${flatCols.length}`;
+
+    const dirtyPill = document.getElementById('dirtyPill');
+    if (dirtyRowIds.size > 0) {
+        dirtyPill.style.display = 'inline-block';
+        dirtyPill.textContent = `Unsaved rows: ${dirtyRowIds.size}`;
+    } else {
+        dirtyPill.style.display = 'none';
+    }
+
+    const saveBtn = document.getElementById('saveBtn');
+    if (saveBtn) saveBtn.disabled = dirtyRowIds.size === 0;
+}
+
+function populateFiltersAndSuggestions() {
+    const select = document.getElementById('berthFilter');
+    const prev = select.value;
+    select.innerHTML = '<option value="">All Berths</option>' +
+        (matrixState.berths || []).map(b => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`).join('');
+    if (prev && (matrixState.berths || []).includes(prev)) {
+        select.value = prev;
+    }
+
+    document.getElementById('berthSuggestions').innerHTML =
+        (matrixState.berths || []).map(b => `<option value="${escapeHtml(b)}"></option>`).join('');
+    document.getElementById('routeSuggestions').innerHTML =
+        (matrixState.routes || []).map(r => `<option value="${escapeHtml(r)}"></option>`).join('');
+}
+
+function renderMatrix() {
+    const head = document.getElementById('matrixHead');
+    const body = document.getElementById('matrixBody');
+    const groups = matrixState.cargo_groups || [];
+    const flatCols = getFlatCols();
+
+    let topHeaders = `
+        <tr>
+            <th class="col-berth" rowspan="2">Berth Used</th>
+            <th class="col-route" rowspan="2">Route Used</th>
+    `;
+    let subHeaders = '<tr>';
+
+    for (const grp of groups) {
+        const cats = grp.categories || [];
+        if (cats.length === 0) continue;
+        topHeaders += `<th colspan="${cats.length}">${escapeHtml(grp.cargo_type)}</th>`;
+        for (const cat of cats) {
+            subHeaders += `<th>${escapeHtml(cat)}</th>`;
+        }
+    }
+    if (CAN_DELETE) {
+        topHeaders += `<th rowspan="2" style="width:48px;">Del</th>`;
+    }
+    topHeaders += '</tr>';
+    subHeaders += '</tr>';
+    head.innerHTML = topHeaders + subHeaders;
+
+    const routeSearch = (document.getElementById('routeFilter').value || '').trim().toUpperCase();
+    const visibleRows = (matrixState.rows || []).filter(r =>
+        !routeSearch || String(r.route_used || '').toUpperCase().includes(routeSearch)
+    );
+
+    if (visibleRows.length === 0) {
+        body.innerHTML = `<tr><td colspan="${2 + flatCols.length + (CAN_DELETE ? 1 : 0)}" style="padding:24px;text-align:center;">No berth/route rows found.</td></tr>`;
+        updateStatusStrip(0);
+        return;
+    }
+
+    const htmlRows = [];
+    let idx = 0;
+    while (idx < visibleRows.length) {
+        const berthName = visibleRows[idx].berth_used;
+        let spanEnd = idx;
+        while (spanEnd + 1 < visibleRows.length && visibleRows[spanEnd + 1].berth_used === berthName) {
+            spanEnd++;
+        }
+        const spanLen = spanEnd - idx + 1;
+
+        for (let pos = idx; pos <= spanEnd; pos++) {
+            const row = visibleRows[pos];
+            const isLastInBerth = pos === spanEnd;
+            const cvals = row.cargo_values || {};
+            const rowDirty = dirtyRowIds.has(row.id);
+
+            let tr = `<tr class="${isLastInBerth ? 'berth-end' : ''}" data-row-id="${row.id}">`;
+            if (pos === idx) {
+                tr += `<td class="col-berth" rowspan="${spanLen}">${escapeHtml(berthName)}</td>`;
+            }
+            tr += `<td class="col-route">${escapeHtml(row.route_used)}</td>`;
+
+            flatCols.forEach((col, cIdx) => {
+                const val = (cvals[col.cargo_type] || {})[col.cargo_category];
+                const displayVal = val == null ? '' : String(val);
+                if (CAN_EDIT) {
+                    tr += `<td class="cargo-cell">
+                        <input type="text"
+                               class="cell-input ${rowDirty ? 'is-dirty' : ''}"
+                               value="${escapeHtml(displayVal)}"
+                               placeholder="-"
+                               data-row-id="${row.id}"
+                               data-ctype="${escapeHtml(col.cargo_type)}"
+                               data-ccat="${escapeHtml(col.cargo_category)}"
+                               data-col-idx="${cIdx}"
+                               oninput="onCellEdit(this)"
+                               onkeydown="onCellKeyDown(event, this)">
+                    </td>`;
+                } else {
+                    tr += `<td class="cargo-cell"><span class="ro-cell">${escapeHtml(displayVal || '-')}</span></td>`;
+                }
+            });
+
+            if (CAN_DELETE) {
+                tr += `<td class="del-cell">
+                    <button type="button" class="btn-del-row" onclick="deleteRow(${row.id}, '${escapeHtml(berthName)}', '${escapeHtml(row.route_used)}')" title="Delete row">✕</button>
+                </td>`;
+            }
+
+            tr += '</tr>';
+            htmlRows.push(tr);
+        }
+        idx = spanEnd + 1;
+    }
+
+    body.innerHTML = htmlRows.join('');
+    updateStatusStrip(visibleRows.length);
+}
+
+function onCellEdit(input) {
+    const rowId = Number(input.dataset.rowId);
+    const ctype = input.dataset.ctype;
+    const ccat = input.dataset.ccat;
+    const row = (matrixState.rows || []).find(r => r.id === rowId);
+    if (!row) return;
+
+    if (!row.cargo_values || typeof row.cargo_values !== 'object') {
+        row.cargo_values = {};
+    }
+    if (!row.cargo_values[ctype] || typeof row.cargo_values[ctype] !== 'object') {
+        row.cargo_values[ctype] = {};
+    }
+
+    const trimmed = input.value.trim();
+    if (!trimmed || trimmed === '-') {
+        delete row.cargo_values[ctype][ccat];
+    } else {
+        row.cargo_values[ctype][ccat] = trimmed;
+    }
+
+    dirtyRowIds.add(rowId);
+    input.classList.add('is-dirty');
+    updateStatusStrip((matrixState.rows || []).length);
+}
+
+function onCellKeyDown(e, input) {
+    if (!['Enter', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+    const colIdx = input.dataset.colIdx;
+    const tr = input.closest('tr');
+    const targetTr = e.key === 'ArrowUp' ? tr.previousElementSibling : tr.nextElementSibling;
+    if (!targetTr) return;
+    const targetInput = targetTr.querySelector(`input.cell-input[data-col-idx="${colIdx}"]`);
+    if (targetInput) {
+        e.preventDefault();
+        targetInput.focus();
+        targetInput.select();
+    }
+}
+
+async function loadMatrix() {
+    const berth = document.getElementById('berthFilter').value || '';
+    const url = '/api/module/BRN01/data' + (berth ? `?berth=${encodeURIComponent(berth)}` : '');
+    try {
+        const res = await fetch(url);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to load Berth & Route matrix');
+        matrixState = data;
+        dirtyRowIds.clear();
+        populateFiltersAndSuggestions();
+        renderMatrix();
+    } catch (err) {
+        Swal.fire('Error', err.message || 'Unable to load matrix.', 'error');
+    }
+}
+
+async function saveChanges() {
+    if (!CAN_EDIT || dirtyRowIds.size === 0) return;
+
+    const payloadRows = (matrixState.rows || [])
+        .filter(r => dirtyRowIds.has(r.id))
+        .map(r => ({
+            id: r.id,
+            cargo_values: r.cargo_values || {},
+        }));
+
+    const saveBtn = document.getElementById('saveBtn');
+    saveBtn.disabled = true;
+    try {
+        const res = await fetch('/api/module/BRN01/save', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                rows: payloadRows,
+                berth_filter: document.getElementById('berthFilter').value || '',
+            }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to save changes');
+        matrixState = data;
+        dirtyRowIds.clear();
+        populateFiltersAndSuggestions();
+        renderMatrix();
+        Swal.fire({
+            icon: 'success',
+            title: 'Saved',
+            text: `Saved ${data.updated_count || payloadRows.length} row(s) in JSONB.`,
+            timer: 1600,
+            showConfirmButton: false,
+        });
+    } catch (err) {
+        Swal.fire('Error', err.message || 'Save failed.', 'error');
+        updateStatusStrip((matrixState.rows || []).length);
+    }
+}
+
+function openAddModal() {
+    const currentBerth = document.getElementById('berthFilter').value || '';
+    document.getElementById('newBerthInput').value = currentBerth;
+    document.getElementById('newRouteInput').value = '';
+    document.getElementById('addModal').classList.add('open');
+    document.getElementById('newBerthInput').focus();
+}
+
+function closeAddModal() {
+    document.getElementById('addModal').classList.remove('open');
+}
+
+async function submitNewBerthRoute() {
+    const berthUsed = (document.getElementById('newBerthInput').value || '').trim();
+    const routeUsed = (document.getElementById('newRouteInput').value || '').trim();
+    if (!berthUsed || !routeUsed) {
+        Swal.fire('Validation', 'Both Berth Position and Route Used are required.', 'warning');
+        return;
+    }
+
+    try {
+        if (dirtyRowIds.size > 0) {
+            await saveChanges();
+        }
+        const res = await fetch('/api/module/BRN01/add', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                berth_used: berthUsed,
+                route_used: routeUsed,
+                cargo_values: {},
+            }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to add Berth & Route');
+        closeAddModal();
+        matrixState = data;
+        dirtyRowIds.clear();
+        populateFiltersAndSuggestions();
+        renderMatrix();
+        Swal.fire({
+            icon: 'success',
+            title: 'Added',
+            text: `Added ${berthUsed} — ${routeUsed}.`,
+            timer: 1500,
+            showConfirmButton: false,
+        });
+    } catch (err) {
+        Swal.fire('Error', err.message || 'Could not add option.', 'error');
+    }
+}
+
+async function deleteRow(id, berth, route) {
+    const confirmRes = await Swal.fire({
+        icon: 'warning',
+        title: 'Delete Berth & Route row?',
+        text: `Remove "${berth} — ${route}" from database?`,
+        showCancelButton: true,
+        confirmButtonColor: '#dc2626',
+        confirmButtonText: 'Delete',
+    });
+    if (!confirmRes.isConfirmed) return;
+
+    try {
+        const res = await fetch('/api/module/BRN01/delete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Delete failed');
+        matrixState = data;
+        dirtyRowIds.delete(id);
+        populateFiltersAndSuggestions();
+        renderMatrix();
+    } catch (err) {
+        Swal.fire('Error', err.message || 'Delete failed.', 'error');
+    }
+}
+
+function downloadExcel() {
+    const berth = document.getElementById('berthFilter').value || '';
+    const route = document.getElementById('routeFilter').value || '';
+    const params = new URLSearchParams();
+    if (berth) params.set('berth', berth);
+    if (route) params.set('route', route);
+    const qs = params.toString();
+    window.location.href = '/api/module/BRN01/excel' + (qs ? `?${qs}` : '');
+}
+
+document.addEventListener('DOMContentLoaded', () => loadMatrix());
+</script>
+{% endblock %}
