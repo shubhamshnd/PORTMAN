@@ -74,7 +74,7 @@
     <span class="pill"><b>{{ board.at|length }}</b> at Jaigarh</span>
     <span class="pill"><b>{{ board.expected|length }}</b> expected</span>
     {% if board.missing %}<span class="pill warn"><b>{{ board.missing }}</b> just miss a tide</span>{% endif %}
-    <span class="pill" title="Jaigarh cast-off to Gull Island arrival, MBC01 history">passage <b>{{ '%.1f'|format(p50) }} h</b>, slow {{ '%.1f'|format(p90) }} h
+    <span class="pill" title="Jaigarh cast-off to Gull Island arrival, MBC01 history">passage <b>{{ '%.1f'|format(p50) }} h</b>, slow trips (1 in 10) {{ '%.1f'|format(p90) }} h
         <span class="sub">({{ pn ~ ' trips' if pn else 'default' }})</span></span>
     {% if cyc %}<span class="pill" title="Median gap between two departures from one berth when the second MBC was already waiting">berth cycle <b>{{ '%.1f'|format(cyc) }} h</b></span>{% endif %}
     <span class="pill {{ 'warn' if board.stale }}">Jaigarh update:
@@ -87,7 +87,7 @@
 {% if board.tide_error %}<div class="alert">{{ board.tide_error }} — sail times need TM01 tide data.</div>
 {% elif board.tide_end and board.tide_end < board.now %}<div class="alert">Tide master ends {{ board.tide_end.strftime('%d-%m-%Y') }}: tides after that are extrapolated. Load the next tide table in TM01.</div>{% endif %}
 
-<h3>At Jaigarh <small>arrived, not sailed. Sail between: early enough not to anchor long at Gull Island, late enough that a slow trip still arrives with ≥{{ board.tide_min_m }} m.</small></h3>
+<h3>At Jaigarh <small>arrived, not sailed. Sail between: a typical {{ '%.1f'|format(p50) }} h passage reaches Gull Island while the tide is ≥{{ board.tide_min_m }} m. Sailing earlier means anchoring at Gull Island; later misses the tide.</small></h3>
 {% if board.at %}
 <table class="grid">
     <tr><th>MBC</th><th>Voyage</th><th>Berth</th><th>Cargo</th><th class="num">Planned t</th><th>Arrived</th>

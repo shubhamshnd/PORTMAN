@@ -12,8 +12,9 @@ same table's sailed voyages, falling back MBC + cargo -> cargo -> MBC -> all MBC
 
 Gull Island entry needs a tide of TIDE_MIN_M or more (the operations rule). The tide is RP03's
 harmonic fit of TM01 tide_master. Passage Jaigarh cast-off -> Gull Island arrival is MBC01's own
-history. Sail window for a tide = [opens - p50 passage, closes - p90 passage]: early enough not to
-anchor long, late enough that even a slow trip is inside the window.
+history. Sail window for a tide = [opens, closes] - median passage. The slow (p90) passage is shown,
+not planned on: at 21.6 h against a 14.3 h median it is longer than a 3 m window (about 5.5 h), so
+planning on it leaves no window at all.
 """
 import json
 from collections import defaultdict
@@ -167,18 +168,20 @@ def windows(times, heights, min_m=TIDE_MIN_M):
     return out
 
 
-def sail_plan(ready, wins, p50, p90, now):
-    """First tide the MBC can still make from its ready time, or None. 'missed' is the tide just
-    before it when the MBC misses that one by under NEAR_MISS_H: the case worth chasing at Jaigarh."""
+def sail_plan(ready, wins, p50, now):
+    """First tide the MBC can still make from its ready time, or None. Both ends are timed with the
+    typical (median) passage: sailing before sail_from means anchoring at Gull Island to wait for the
+    tide, sailing after sail_by means arriving after it drops below TIDE_MIN_M. 'missed' is the tide
+    just before, when the MBC misses it by under NEAR_MISS_H: the case worth chasing at Jaigarh."""
     prev = None
     for w in wins:
-        sail_by = w['end'] - timedelta(hours=p90)
+        sail_by = w['end'] - timedelta(hours=p50)
         if sail_by < now:
             continue            # already gone for everyone
         if sail_by < ready:
             prev = (w, sail_by)  # open to others, but this MBC will not be ready
             continue
-        sail_from = min(max(ready, w['start'] - timedelta(hours=p50)), sail_by)
+        sail_from = max(ready, w['start'] - timedelta(hours=p50))
         by = _hours(prev[1], ready) if prev else None
         return {'tide': w, 'sail_from': sail_from, 'sail_by': sail_by,
                 'missed': {'tide': prev[0], 'by_h': by} if prev and by < NEAR_MISS_H else None,
@@ -268,10 +271,10 @@ def board(now=None):
     p50, p90, passage_n = _passage(passage_rows)
     wins, tide_end, tide_error = _tide_windows(tides, now)
     for w in wins:
-        w['sail_from'], w['sail_by'] = w['start'] - timedelta(hours=p50), w['end'] - timedelta(hours=p90)
+        w['sail_from'], w['sail_by'] = w['start'] - timedelta(hours=p50), w['end'] - timedelta(hours=p50)
     for v in open_:
         v['usual_draft'] = median(drafts[v['vessel']]) if drafts[v['vessel']] else None
-        v['plan'] = sail_plan(v['ready'], wins, p50, p90, now) if v['ready'] else None
+        v['plan'] = sail_plan(v['ready'], wins, p50, now) if v['ready'] else None
 
     by_grade = defaultdict(list)
     for v in sailed:
@@ -296,15 +299,17 @@ if __name__ == '__main__':
     # windows: two runs >= 3 m, peak picked
     w = windows([t + i * h for i in range(8)], [2, 3, 3.5, 3, 2, 3.2, 3.1, 1])
     assert [(x['start'], x['end'], x['hw_m']) for x in w] == [(t + h, t + 3 * h, 3.5), (t + 5 * h, t + 6 * h, 3.2)]
-    # sail plan: window 30-34 h out, passage 14 / 16 h -> sail between +16 and +18
+    # sail plan: window 30-34 h out, passage 14 h -> sail between +16 and +20
     tide = [{'start': t + 30 * h, 'end': t + 34 * h, 'hw': t + 32 * h, 'hw_m': 4.2}]
-    p = sail_plan(t + 2 * h, tide, 14, 16, t)
-    assert (p['sail_from'], p['sail_by'], p['missed'], p['tight']) == (t + 16 * h, t + 18 * h, None, False)
-    assert sail_plan(t + 19 * h, tide, 14, 16, t) is None                 # ready after the last sail time
+    p = sail_plan(t + 2 * h, tide, 14, t)
+    assert (p['sail_from'], p['sail_by'], p['missed'], p['tight']) == (t + 16 * h, t + 20 * h, None, False)
+    assert sail_plan(t + 19.5 * h, tide, 14, t)['tight']                  # under 1 h of slack
+    assert sail_plan(t + 21 * h, tide, 14, t) is None                     # ready after the last sail time
     two = tide + [{'start': t + 42 * h, 'end': t + 46 * h, 'hw': t + 44 * h, 'hw_m': 4.0}]
-    m = sail_plan(t + 19 * h, two, 14, 16, t)                           # misses the first by 1 h, makes the next
+    m = sail_plan(t + 21 * h, two, 14, t)                                 # misses the first by 1 h, makes the next
     assert m['tide'] is two[1] and m['missed']['tide'] is two[0] and m['missed']['by_h'] == 1
-    assert sail_plan(t + 22 * h, two, 14, 16, t)['missed'] is None        # missed by 4 h: not a near miss
+    assert m['sail_from'] < m['sail_by']
+    assert sail_plan(t + 24 * h, two, 14, t)['missed'] is None            # missed by 4 h: not a near miss
     # stay fallback: 2 trips for the pair -> cargo group (6 trips)
     table = stay_table([('A', 'Coal', 10)] * 2 + [('B', 'Coal', 12)] * 4)
     assert stay_for(table, 'A', 'Coal') == (12, 6, 'cargo')
