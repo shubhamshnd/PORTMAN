@@ -83,6 +83,9 @@
     .rb-lane { position:relative; height:54px; }
     .rb-lane-ticks { position:absolute; inset:0; pointer-events:none; }
     .rb-lane-tick { position:absolute; top:0; bottom:0; border-left:1px dashed rgba(148,163,184,.38); }
+    .rb-now-line { position:absolute; top:0; bottom:0; width:0; border-left:2px dotted rgba(220,38,38,.48); pointer-events:none; z-index:4; }
+    .rb-axis-x .rb-now-line { z-index:6; }
+    .rb-now-tag { position:absolute; top:1px; transform:translateX(3px); font-size:8px; font-weight:700; color:#b91c1c; background:rgba(254,226,226,.92); border:1px solid rgba(252,165,165,.75); padding:0 3px; border-radius:3px; white-space:nowrap; }
     .rb-empty { position:absolute; left:14px; top:50%; transform:translateY(-50%); font-size:10.5px; color:#94a3b8; font-style:italic; pointer-events:none; }
 
     .rb-card { position:relative; z-index:1; display:flex; flex-direction:column; justify-content:space-between; gap:2px; padding:4px 6px; border-radius:6px; border:1px solid #cbd5e1; border-left:4px solid #3b82f6; background:#fff; color:#0f172a; user-select:none; box-shadow:0 1px 2px rgba(15,23,42,.06); transition:transform .12s ease, box-shadow .12s ease; box-sizing:border-box; }
@@ -447,12 +450,15 @@ function rbBuildSection(containerId, countId, trips) {
     const axisPx = Math.round(maxHours * PX_PER_HR);
     const morningZonePx = (planOffsetH * PX_PER_HR).toFixed(1);
     const step = maxHours <= 14 ? 1 : (maxHours <= 28 ? 2 : 4);
-    let ticksHtml = planOffsetH > 0
+    const nowPos = rbLiveNowPos(axisStartH, maxHours);
+    const nowPx = (nowPos.off * PX_PER_HR).toFixed(1);
+    window._rbTimelineMeta = { axisStartH, maxHours, pxPerHr: PX_PER_HR };
+    let ticksHtml = (planOffsetH > 0
         ? `<div class="rb-axis-morning-zone" style="width:${morningZonePx}px"><span class="rb-axis-morning-tag">6&ndash;10 AM AUTO</span></div>`
-        : '';
-    let laneTicksHtml = planOffsetH > 0
+        : '') + `<div class="rb-now-line" style="left:${nowPx}px"><span class="rb-now-tag">${rbEsc(nowPos.label)}</span></div>`;
+    let laneTicksHtml = (planOffsetH > 0
         ? `<div class="rb-morning-zone" style="width:${morningZonePx}px"></div>`
-        : '';
+        : '') + `<div class="rb-now-line" style="left:${nowPx}px"></div>`;
     for (let h = 0; h <= maxHours; h += step) {
         const leftPx = (h * PX_PER_HR).toFixed(1);
         const cls = h === maxHours ? 'rb-tick end-tick' : (Math.abs(h - planOffsetH) < 1e-6 ? 'rb-tick plan-start-tick' : 'rb-tick');
@@ -546,7 +552,7 @@ function rbBuildSection(containerId, countId, trips) {
             }
         }
 
-        const unassignBtn = (!isUnassigned && canModify && !t.is_auto_morning)
+        const unassignBtn = (!isUnassigned && canModify)
             ? `<button type="button" class="rb-unassign-btn" title="Return ${Number(t.qty).toLocaleString()} ${rbEsc(t.uom)} to Unassigned" onclick="event.stopPropagation(); rbUnassign('${rbEsc(t.kind)}', ${t.id}, ${t.route_id})">&times;</button>`
             : '';
 
@@ -692,7 +698,7 @@ function rbBuildSection(containerId, countId, trips) {
 
     let routesHtml = `
         <div class="rb-axis-row" style="width:${140 + axisPx}px;">
-            <div class="rb-axis-y"><span>Route (Y)</span><span>Time</span></div>
+            <div class="rb-axis-y"><span>Route (Y)</span><span>6A&ndash;6A MT</span></div>
             <div class="rb-axis-x" style="width:${axisPx}px;">
                 ${ticksHtml}
             </div>
@@ -743,6 +749,7 @@ function rbBuildSection(containerId, countId, trips) {
         const hasAutoMorning = items.some(x => x.is_auto_morning);
         const cursorRef = { h: (!hasAutoMorning && (items.length || delayItems.length)) ? planOffsetH : 0 };
         let cardsHtml = '';
+        let plannedCargo = 0;
         for (const d of delayItems) {
             if (d.after_slot === 0) {
                 if (!hasAutoMorning && cursorRef.h < planOffsetH) cursorRef.h = planOffsetH;
@@ -761,6 +768,13 @@ function rbBuildSection(containerId, countId, trips) {
             if (wm && cursorRef.h < wm.targetH - 1e-4) {
                 cardsHtml += renderWaitGap(wm.targetH, wm.title, wm.label, cursorRef);
             }
+            const cStartH = cursorRef.h;
+            const cDurH = curItem.time_required_h != null ? Number(curItem.time_required_h) : 4;
+            const cEndH = cStartH + cDurH;
+            const cOverlap = Math.max(0, Math.min(cEndH, windowHours) - Math.max(cStartH, 0));
+            const cQty = Number(curItem.qty || 0);
+            plannedCargo += cDurH > 0 ? (cQty * (cOverlap / cDurH)) : (cStartH < windowHours ? cQty : 0);
+
             cardsHtml += renderCard(curItem, false, cursorRef, maxHours);
             if (i + 1 < items.length) {
                 cardsHtml += renderShiftGap(curItem, items[i + 1], cursorRef, maxHours);
@@ -776,11 +790,13 @@ function rbBuildSection(containerId, countId, trips) {
             }
         }
         const totalCount = items.length + delayItems.length;
-        const totH = routeWorkH[rid] || 0;
+        const doneCargo = Number((rbState.route_lueu_qty || {})[rid] || 0);
+        const totalCargo = Math.round(doneCargo + plannedCargo);
         const endH = routeEnds[rid] || 0;
         const overWin = endH > windowHours;
-        const endTxt = endH > 0 ? ` · ends ${fmtClock(endH, true)}` : '';
-        const totalBadge = `<span class="rb-hours ${overWin ? 'over-window' : ''}" title="${overWin ? 'Exceeds 6:00 AM planning window' : 'Total route time'}">${totH ? totH + 'h' : '0h'}</span> · ${totalCount}${endTxt}`;
+        const endTxt = endH > 0 ? `ends ${fmtClock(endH, true)}` : '';
+        const cargoTip = `6 AM–6 AM Cargo: ${Math.round(doneCargo).toLocaleString()} MT LUEU discharged + ${Math.round(plannedCargo).toLocaleString()} MT planned${endTxt ? ' · ' + endTxt : ''}`;
+        const totalBadge = `<span class="rb-hours ${overWin ? 'over-window' : ''}" title="${rbEsc(cargoTip)}">${totalCargo.toLocaleString()} MT</span> · ${totalCount}`;
 
         const emptyLeft = (planOffsetH * PX_PER_HR + 14).toFixed(1);
         routesHtml += `
@@ -1228,12 +1244,37 @@ async function rbRefreshBoard(forceFresh) {
     }
 }
 
+function rbLiveNowPos(axisStartH, maxHours) {
+    const d = new Date();
+    const curHour = d.getHours() + d.getMinutes() / 60;
+    const off = ((curHour - axisStartH) % 24 + 24) % 24;
+    const h12 = (d.getHours() % 12) || 12;
+    const ampm = d.getHours() >= 12 ? 'PM' : 'AM';
+    return {
+        off: Math.min(off, maxHours),
+        label: `${h12}:${String(d.getMinutes()).padStart(2, '0')} ${ampm}`,
+    };
+}
+
+function rbUpdateNowLines() {
+    const meta = window._rbTimelineMeta;
+    if (!meta) return;
+    const pos = rbLiveNowPos(meta.axisStartH, meta.maxHours);
+    const leftPx = `${(pos.off * meta.pxPerHr).toFixed(1)}px`;
+    document.querySelectorAll('.rb-now-line').forEach(el => {
+        el.style.left = leftPx;
+        const tag = el.querySelector('.rb-now-tag');
+        if (tag) tag.textContent = pos.label;
+    });
+}
+
 if (RB_DATA_URL) {
     setInterval(rbRefreshBoard, 60000);
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden) rbRefreshBoard();
     });
 }
+setInterval(rbUpdateNowLines, 15000);
 
 let _rbResizeT;
 window.addEventListener('resize', () => {

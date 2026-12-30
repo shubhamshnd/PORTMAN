@@ -108,6 +108,7 @@ def _plans():
     cur = get_cursor(conn)
     cur.execute('''
         SELECT p.trip_kind, p.trip_id, p.berth_id, p.route_id, p.priority,
+               COALESCE(p.manual_unassigned, FALSE) AS manual_unassigned,
                p.updated_by, p.updated_at, b.berth_name, r.route_name
         FROM rp03_arrival_plan p
         LEFT JOIN port_berth_master b ON b.id = p.berth_id
@@ -1000,16 +1001,22 @@ def save_route_allocation(payload, user):
         primary_route = first_alloc['route_id'] if first_alloc else None
         primary_berth = first_alloc['berth_id'] if first_alloc else None
         cur.execute('''
-            INSERT INTO rp03_arrival_plan (trip_kind, trip_id, route_id, berth_id, updated_by, updated_at)
-            VALUES (%s, %s, %s, %s, %s, NOW())
+            ALTER TABLE rp03_arrival_plan
+            ADD COLUMN IF NOT EXISTS manual_unassigned BOOLEAN NOT NULL DEFAULT FALSE
+        ''')
+        cur.execute('''
+            INSERT INTO rp03_arrival_plan (trip_kind, trip_id, route_id, berth_id, manual_unassigned, updated_by, updated_at)
+            VALUES (%s, %s, %s, %s, %s, %s, NOW())
             ON CONFLICT (trip_kind, trip_id) DO UPDATE SET
-                route_id   = EXCLUDED.route_id,
-                berth_id   = EXCLUDED.berth_id,
-                updated_by = EXCLUDED.updated_by,
-                updated_at = NOW()
-        ''', [kind, trip_id, primary_route, primary_berth, user])
+                route_id          = EXCLUDED.route_id,
+                berth_id          = EXCLUDED.berth_id,
+                manual_unassigned = EXCLUDED.manual_unassigned,
+                updated_by        = EXCLUDED.updated_by,
+                updated_at        = NOW()
+        ''', [kind, trip_id, primary_route, primary_berth, bool(route_id is None and from_route_id is not None and not first_alloc), user])
         cur.execute('''DELETE FROM rp03_arrival_plan WHERE trip_kind = %s AND trip_id = %s
-                       AND berth_id IS NULL AND route_id IS NULL AND priority IS NULL''', [kind, trip_id])
+                       AND berth_id IS NULL AND route_id IS NULL AND priority IS NULL
+                       AND COALESCE(manual_unassigned, FALSE) = FALSE''', [kind, trip_id])
 
         conn.commit()
         cur.close()
@@ -1374,6 +1381,7 @@ def _open_trips(rows, stages, table, arrival_col, done_col, spec, now, plans, et
             'berth_id': plan.get('berth_id'), 'berth': plan.get('berth_name'),
             'route_id': plan.get('route_id'), 'route': plan.get('route_name'),
             'priority': plan.get('priority'), 'planned_by': plan.get('updated_by'),
+            'manual_unassigned': bool(plan.get('manual_unassigned')),
         })
         if arrival:
             trip.update({'bucket': 'arrived', 'arrived_at': arrival})
@@ -1618,6 +1626,27 @@ def _match_cargo_type_cat(cargo_name, vc_map):
     return None, None
 
 
+def _route_lueu_totals(ops_date):
+    """Return {ROUTE_NAME_UPPER: qty_mt} discharged in LUEU for the 6 AM - 6 AM ops_date."""
+    conn = get_db()
+    cur = get_cursor(conn)
+    try:
+        cur.execute('''
+            SELECT UPPER(TRIM(route_name)) AS route_u,
+                   COALESCE(SUM(COALESCE(quantity, 0)), 0) AS qty_mt
+            FROM lueu_lines
+            WHERE is_deleted IS NOT TRUE
+              AND NULLIF(TRIM(route_name), '') IS NOT NULL
+              AND NULLIF(TRIM(entry_date), '') IS NOT NULL
+              AND TO_DATE(TRIM(entry_date), 'YYYY-MM-DD') = %s::date
+            GROUP BY UPPER(TRIM(route_name))
+        ''', [ops_date])
+        return {r['route_u']: float(r['qty_mt'] or 0.0) for r in cur.fetchall()}
+    finally:
+        cur.close()
+        conn.close()
+
+
 def share_board(now=None, fresh=False):
     """Share board view: Routes on Y-axis, Time Required on X-axis,
     with Arrived at Port and Next Tide / Inbound separated in FIFO order,
@@ -1723,7 +1752,8 @@ def share_board(now=None, fresh=False):
         )
 
         # From 6 AM until plan is manually set/frozen: auto-show morning/ongoing vessel without plan
-        if is_morning_commenced and not raw_allocs:
+        # unless the planner explicitly dragged it back to Unassigned
+        if is_morning_commenced and not raw_allocs and not t.get('manual_unassigned'):
             auto_route = None
             ops_r = (t.get('ops_route_name') or '').strip().upper()
             if ops_r and ops_r in route_by_upper:
@@ -1906,11 +1936,19 @@ def share_board(now=None, fresh=False):
 
     morning_running.sort(key=lambda x: (x.pop('_sort_cdt', 0), x['name'].upper()))
 
+    ops_date = now_dt.date() if now_dt.hour >= 6 else (now_dt - timedelta(days=1)).date()
+    lueu_by_route = _route_lueu_totals(ops_date)
+    route_lueu_qty = {
+        str(r['id']): round(float(lueu_by_route.get((r['route_name'] or '').strip().upper(), 0.0)), 1)
+        for r in routes
+    }
+
     return {
         'now': base['now'].strftime('%d-%m-%Y %H:%M'),
         'counts': base['counts'],
         'berths': base['berths'],
         'routes': routes,
+        'route_lueu_qty': route_lueu_qty,
         'priorities': base['priorities'],
         'arrived': arrived,
         'next_tide': next_tide,
