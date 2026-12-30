@@ -265,6 +265,72 @@ def _resolve_master_names(conn, berth_used, route_used):
     return b_canon, r_canon
 
 
+def save_matrix_rows(items, username=None):
+    """Bulk-save edited cargo_values JSONB for table rows."""
+    conn = get_db()
+    updated = 0
+    try:
+        ensure_brn_table(conn)
+        cur = get_cursor(conn)
+        for item in items or []:
+            row_id = item.get("id")
+            if not row_id:
+                continue
+            cleaned = _sanitize_cargo_values(item.get("cargo_values") or {})
+            cur.execute("""
+                UPDATE operation_berth_route_norms
+                SET cargo_values = %s::jsonb,
+                    updated_by   = %s,
+                    updated_at   = NOW()
+                WHERE id = %s
+            """, (json.dumps(cleaned), username, int(row_id)))
+            updated += cur.rowcount
+
+        conn.commit()
+        cur.close()
+        return updated
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def add_berth_route(berth_used, route_used, cargo_values=None, username=None):
+    """Add a new (berth, route) row validated against port_berth_master and conveyor_routes."""
+    cleaned = _sanitize_cargo_values(cargo_values or {})
+    conn = get_db()
+    try:
+        ensure_brn_table(conn)
+        b_canon, r_canon = _resolve_master_names(conn, berth_used, route_used)
+        cur = get_cursor(conn)
+        cur.execute("""
+            SELECT id FROM operation_berth_route_norms
+            WHERE UPPER(TRIM(berth_used)) = UPPER(TRIM(%s))
+              AND UPPER(TRIM(route_used)) = UPPER(TRIM(%s))
+        """, (b_canon, r_canon))
+        if cur.fetchone():
+            cur.close()
+            raise ValueError(f"'{b_canon}' with route '{r_canon}' already exists in the table.")
+
+        cur.execute("""
+            INSERT INTO operation_berth_route_norms (
+                row_order, berth_used, route_used, cargo_values, is_default, created_by, updated_by
+            )
+            VALUES (0, %s, %s, %s::jsonb, FALSE, %s, %s)
+            RETURNING id
+        """, (b_canon, r_canon, json.dumps(cleaned), username, username))
+        new_id = cur.fetchone()["id"]
+        conn.commit()
+        cur.close()
+        return new_id
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
 def save_berth_route_cargo_values(berth_used, route_used, cargo_values, username=None):
     """Upsert JSONB cargo_values for a selected (berth_used, route_used)."""
     cleaned = _sanitize_cargo_values(cargo_values)

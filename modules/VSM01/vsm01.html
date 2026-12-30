@@ -1,0 +1,144 @@
+{% extends "base.html" %}
+
+{% block title %}Vessel Shifting Master - PORTMAN{% endblock %}
+
+{% block head %}
+<style>
+    .vsm-wrap { max-width:920px; }
+    .vsm-note { font-size:12px; color:var(--text-secondary, #64748b); margin:0 0 14px; }
+    .vsm-card { background:var(--bg-primary, #fff); border:1px solid var(--border-color, #cbd5e1); border-radius:8px; overflow:hidden; box-shadow:0 1px 4px rgba(15,23,42,.06); }
+    .vsm-table { width:100%; border-collapse:collapse; font-size:13px; }
+    .vsm-table th { background:var(--bg-secondary, #f8fafc); color:var(--text-primary, #1e293b); text-align:left; padding:10px 14px; border-bottom:2px solid var(--border-color, #cbd5e1); font-size:12px; text-transform:uppercase; letter-spacing:.4px; }
+    .vsm-table td { padding:11px 14px; border-bottom:1px solid var(--border-color, #e2e8f0); vertical-align:middle; }
+    .vsm-table tr:last-child td { border-bottom:none; }
+    .vsm-pair { font-weight:700; color:var(--text-primary, #0f172a); }
+    .vsm-sub { display:block; font-size:11px; color:var(--text-secondary, #64748b); font-weight:400; margin-top:2px; }
+    .vsm-in { width:72px; padding:6px 8px; border:1px solid var(--border-color, #cbd5e1); border-radius:4px; background:var(--bg-primary, #fff); color:var(--text-primary, #0f172a); font-size:13px; font-weight:600; text-align:right; }
+    .vsm-total { font-weight:700; color:#1d4ed8; }
+    .vsm-status { font-size:12px; font-weight:600; margin-left:12px; display:none; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="module-header">
+    <h2>Vessel Shifting Master</h2>
+    <span class="module-code">VSM01</span>
+</div>
+
+<div class="vsm-wrap">
+    <p class="vsm-note">
+        Defines the shifting time gap added between consecutive vessels on the same Route timeline in <b>RP03</b>.
+        <b>MBC &harr; BARGE</b> applies identically in reverse (<b>BARGE &rarr; MBC</b>).
+    </p>
+
+    <div class="toolbar">
+        {% if permissions.can_edit or permissions.can_add %}
+        <button class="btn btn-save" onclick="saveShifting()">Save Changes</button>
+        {% endif %}
+        <span class="vsm-status" id="vsmStatus"></span>
+    </div>
+
+    <div class="vsm-card">
+        <table class="vsm-table">
+            <thead>
+                <tr>
+                    <th>Vessel Pair (Both Directions)</th>
+                    <th style="width:130px;">Hours</th>
+                    <th style="width:130px;">Minutes (0&ndash;59)</th>
+                    <th style="width:180px;">Total Shifting Gap</th>
+                    <th style="width:160px;">Last Updated</th>
+                </tr>
+            </thead>
+            <tbody id="vsmBody">
+                <tr><td colspan="5" style="text-align:center;color:#64748b;">Loading...</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+addToRecent('VSM01', 'Vessel Shifting Master');
+const canEdit = {{ 'true' if (permissions.can_edit or permissions.can_add) else 'false' }};
+let vsmRows = [];
+
+function fmtGap(mins) {
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    const dec = Math.round((mins / 60) * 100) / 100;
+    return `${h ? h + 'h ' : ''}${m || !h ? m + 'm' : ''} (${dec}h)`.trim();
+}
+
+function renderRows() {
+    const tbody = document.getElementById('vsmBody');
+    tbody.innerHTML = vsmRows.map((r, i) => {
+        const sub = r.from_type === r.to_type
+            ? `${r.from_type} completed &rarr; next ${r.to_type}`
+            : `Applies both ways: ${r.from_type} &rarr; ${r.to_type} and ${r.to_type} &rarr; ${r.from_type}`;
+        return `
+            <tr>
+                <td>
+                    <span class="vsm-pair">${r.pair_label}</span>
+                    <span class="vsm-sub">${sub}</span>
+                </td>
+                <td>
+                    <input type="number" class="vsm-in" min="0" max="24" value="${r.hours}" ${canEdit ? '' : 'disabled'}
+                           oninput="updateLocal(${i}, 'hours', this.value)">
+                </td>
+                <td>
+                    <input type="number" class="vsm-in" min="0" max="59" value="${r.minutes}" ${canEdit ? '' : 'disabled'}
+                           oninput="updateLocal(${i}, 'minutes', this.value)">
+                </td>
+                <td class="vsm-total" id="vsmTot_${i}">${fmtGap(r.shifting_minutes)}</td>
+                <td style="font-size:11px;color:#64748b;">${r.updated_by ? r.updated_by + '<br>' : ''}${r.updated_at || ''}</td>
+            </tr>
+        `;
+    }).join('');
+}
+
+function updateLocal(idx, field, val) {
+    const num = Math.max(0, parseInt(val || '0', 10) || 0);
+    vsmRows[idx][field] = field === 'minutes' ? Math.min(59, num) : num;
+    const total = (vsmRows[idx].hours * 60) + vsmRows[idx].minutes;
+    vsmRows[idx].shifting_minutes = total;
+    const el = document.getElementById(`vsmTot_${idx}`);
+    if (el) el.textContent = fmtGap(total);
+}
+
+function showStatus(msg, isErr) {
+    const el = document.getElementById('vsmStatus');
+    el.textContent = msg;
+    el.style.display = 'inline-block';
+    el.style.color = isErr ? '#dc2626' : '#16a34a';
+    clearTimeout(window._vsmT);
+    window._vsmT = setTimeout(() => { el.style.display = 'none'; }, 3000);
+}
+
+async function loadData() {
+    const res = await fetch('/api/module/VSM01/data');
+    const data = await res.json();
+    vsmRows = data.rows || [];
+    renderRows();
+}
+
+async function saveShifting() {
+    try {
+        const res = await fetch('/api/module/VSM01/save', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ rows: vsmRows }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Save failed');
+        vsmRows = data.rows || [];
+        renderRows();
+        showStatus('Saved shifting timings');
+    } catch (err) {
+        showStatus(err.message || 'Save failed', true);
+    }
+}
+
+loadData();
+</script>
+{% endblock %}
