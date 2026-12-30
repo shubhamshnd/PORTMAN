@@ -122,6 +122,7 @@ LIVE_CARGO_QUERY = """
             'INDIA' AS flag,
 
             COALESCE(inv.invoice_numbers, '') AS invoice_number,
+            COALESCE(inv.invoice_dates, '')   AS invoice_date,
 
             COALESCE(h.doc_status, '-') AS status
 
@@ -230,6 +231,11 @@ LIVE_CARGO_QUERY = """
                 ) AS invoice_numbers,
 
                 STRING_AGG(
+                    DISTINCT LEFT(TRIM(ih.invoice_date), 10),
+                    ', ' ORDER BY LEFT(TRIM(ih.invoice_date), 10)
+                ) FILTER (WHERE NULLIF(TRIM(ih.invoice_date), '') IS NOT NULL) AS invoice_dates,
+
+                STRING_AGG(
                     DISTINCT ih.invoice_status,
                     ', ' ORDER BY ih.invoice_status
                 ) AS invoice_statuses
@@ -293,6 +299,7 @@ LIVE_CARGO_QUERY = """
             v.nationality,
             mbc.actual_discharge,
             inv.invoice_numbers,
+            inv.invoice_dates,
             inv.invoice_statuses
 
         UNION ALL
@@ -359,6 +366,7 @@ LIVE_CARGO_QUERY = """
             COALESCE(v.nationality, '-') AS flag,
 
             COALESCE(inv_mv.invoice_numbers, '') AS invoice_number,
+            COALESCE(inv_mv.invoice_dates, '')   AS invoice_date,
 
             COALESCE(vh.doc_status, '-') AS status
 
@@ -478,6 +486,10 @@ LIVE_CARGO_QUERY = """
                     ', ' ORDER BY ih.invoice_number
                 ) AS invoice_numbers,
                 STRING_AGG(
+                    DISTINCT LEFT(TRIM(ih.invoice_date), 10),
+                    ', ' ORDER BY LEFT(TRIM(ih.invoice_date), 10)
+                ) FILTER (WHERE NULLIF(TRIM(ih.invoice_date), '') IS NOT NULL) AS invoice_dates,
+                STRING_AGG(
                     DISTINCT ih.invoice_status,
                     ', ' ORDER BY ih.invoice_status
                 ) AS invoice_statuses
@@ -556,6 +568,7 @@ LIVE_CARGO_QUERY = """
             v.nationality,
             mv.actual_discharge,
             inv_mv.invoice_numbers,
+            inv_mv.invoice_dates,
             inv_mv.invoice_statuses,
             vh.doc_status
 
@@ -578,6 +591,7 @@ LIVE_CARGO_QUERY = """
             (MAX(TO_DATE(LEFT(TRIM(l.entry_date), 10), 'YYYY-MM-DD'))::timestamp + INTERVAL '6 hours')::text AS discharge_completed,
             'INDIA' AS flag,
             '' AS invoice_number,
+            '' AS invoice_date,
             'Deleted' AS status
         FROM lueu_lines l
         WHERE l.source_type = 'MBC'
@@ -830,6 +844,7 @@ def _fetch_backdated_rows(cur, from_date, to_date):
             END AS discharge_completed,
             COALESCE(NULLIF(TRIM(flag), ''), '-') AS flag,
             COALESCE(NULLIF(TRIM(invoice_number), ''), '') AS invoice_number,
+            '' AS invoice_date,
             COALESCE(NULLIF(TRIM(status), ''), '-') AS status
         FROM rp02_cargo_handling_backdated
         WHERE
@@ -1065,6 +1080,23 @@ def fetch_cargo_report_rows(cur, from_date, to_date, only_unbilled=False, debug=
     return rows, None
 
 
+def _fmt_inv_dates(raw):
+    """Format comma-separated YYYY-MM-DD invoice date string(s) as DD/MM/YYYY."""
+    s = str(raw or '').strip()
+    if not s:
+        return ''
+    parts = []
+    for tok in s.split(','):
+        t = tok.strip()[:10]
+        if not t:
+            continue
+        try:
+            parts.append(datetime.strptime(t, '%Y-%m-%d').strftime('%d/%m/%Y'))
+        except ValueError:
+            parts.append(t)
+    return ', '.join(parts)
+
+
 def format_cargo_report_json_rows(rows):
     """Convert raw Cargo Handling DB/backdated rows to the UI JSON schema."""
     data = []
@@ -1117,6 +1149,7 @@ def format_cargo_report_json_rows(rows):
             ),
             'flag': row['flag'] or '-',
             'invoice_number': row['invoice_number'] or 'NA',
+            'invoice_date': _fmt_inv_dates(row.get('invoice_date')) or '-',
             'status': row['status'] or '-',
         })
 
@@ -1167,10 +1200,11 @@ def build_cargo_report_excel(
         'Consignee /\nCustomer',
         'Flag',
         'Invoice No.',
+        'Invoice Date',
         'Status',
     ]
 
-    col_widths = [7, 40, 9, 16, 9, 16, 12, 24, 20, 22, 22, 22, 18, 22, 14]
+    col_widths = [7, 40, 9, 16, 9, 16, 12, 24, 20, 22, 22, 22, 18, 22, 14, 14]
     num_cols = len(headers)
 
     ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=num_cols)
@@ -1242,6 +1276,7 @@ def build_cargo_report_excel(
             row['consignee'] or '',
             row['flag'] or '',
             row['invoice_number'] or '',
+            _fmt_inv_dates(row.get('invoice_date')),
             row['status'] or '-',
         ]
 
@@ -1251,7 +1286,7 @@ def build_cargo_report_excel(
             cell.font = font_data
             cell.fill = fill
             cell.border = bdr_thin
-            cell.alignment = align_ctr if col in [1, 3, 7, 8, 15] else align_left
+            cell.alignment = align_ctr if col in [1, 3, 7, 8, 15, 16] else align_left
 
         ws.row_dimensions[r].height = 20
 
@@ -1307,7 +1342,7 @@ def build_cargo_report_excel(
     act_cell.border = bdr_thin
     act_cell.number_format = '#,##0'
 
-    for col in [1, 2, 3, 4, 9, 10, 11, 12, 13, 14, 15]:
+    for col in [1, 2, 3, 4, 9, 10, 11, 12, 13, 14, 15, 16]:
         c = ws.cell(row=total_row, column=col)
         c.fill = fill_header
         c.border = bdr_thin
