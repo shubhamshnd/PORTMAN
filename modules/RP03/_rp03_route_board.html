@@ -274,12 +274,12 @@ function rbBuildSection(containerId, countId, trips) {
         byRoute[key].push(t);
     }
 
-    // Sort assigned route items: Auto Morning (6-10 AM) first, then At Port (FIFO), then Next Tide (ETA+Tide, FIFO)
+    // Sort assigned route items: 6-10 AM commenced (non-continuation) first, then At Port (FIFO), then Next Tide (ETA+Tide, FIFO)
     for (const key of Object.keys(byRoute)) {
         if (key === '') continue;
         byRoute[key].sort((a, b) => {
-            const am = a.is_auto_morning ? 0 : 1;
-            const bm = b.is_auto_morning ? 0 : 1;
+            const am = a.morning_commenced ? 0 : 1;
+            const bm = b.morning_commenced ? 0 : 1;
             if (am !== bm) return am - bm;
             if (am === 0 && bm === 0) {
                 const ma0 = a.morning_start_h != null ? Number(a.morning_start_h) : 0;
@@ -363,6 +363,13 @@ function rbBuildSection(containerId, countId, trips) {
         }
     }
 
+    function getEffectiveTransition(prevKind, nextKind, slotDelays) {
+        const baseShiftMins = getShiftGapMins(prevKind, nextKind);
+        const shutdownMins = Math.round((slotDelays || []).reduce((s, d) => s + Number(d.duration_h || 0), 0) * 60);
+        const remShiftMins = Math.max(0, baseShiftMins - shutdownMins);
+        return { baseShiftMins, shutdownMins, remShiftMins };
+    }
+
     const splitEndH = {};
     const waitMeta = {};
     const routeEnds = {};
@@ -373,29 +380,29 @@ function rbBuildSection(containerId, countId, trips) {
             if (key === '') continue;
             const routeTrips = byRoute[key];
             const rDelays = delaysByRoute[key] || [];
-            const hasAutoMorning = routeTrips.some(x => x.is_auto_morning);
+            const hasMorningSlot = routeTrips.some(x => x.morning_commenced && !prevAllocMap[`${x.kind}:${x.id}:${key}`]);
             let curH = 0;
             let firstActiveH = null;
-            if (!hasAutoMorning && (rDelays.length || routeTrips.length)) {
+            if (!hasMorningSlot && (rDelays.length || routeTrips.length)) {
                 curH = planOffsetH;
             }
             for (const d of rDelays) {
                 if (d.after_slot === 0) {
-                    if (!hasAutoMorning && curH < planOffsetH) curH = planOffsetH;
+                    if (!hasMorningSlot && curH < planOffsetH) curH = planOffsetH;
                     if (firstActiveH == null) firstActiveH = curH;
                     curH += Number(d.duration_h || 0);
                 }
             }
             for (let i = 0; i < routeTrips.length; i++) {
                 const t = routeTrips[i];
-                if (t.is_auto_morning) {
+                const prevRef = prevAllocMap[`${t.kind}:${t.id}:${key}`];
+                if (t.morning_commenced && !prevRef) {
                     const mMin = t.morning_start_h != null ? Number(t.morning_start_h) : 0;
                     if (curH < mMin - 1e-6) curH = mMin;
                     delete waitMeta[`${key}:${i}`];
                 } else {
                     if (curH < planOffsetH) curH = planOffsetH;
                     const tideMin = planOffsetH + ((t.is_next_tide && t.min_start_h != null) ? Number(t.min_start_h) : 0);
-                    const prevRef = prevAllocMap[`${t.kind}:${t.id}:${key}`];
                     const splitMin = (prevRef && splitEndH[prevRef.prevKey] != null) ? splitEndH[prevRef.prevKey] : 0;
                     const reqMin = Math.max(planOffsetH, tideMin, splitMin);
                     if (curH < reqMin - 1e-6) {
@@ -421,10 +428,10 @@ function rbBuildSection(containerId, countId, trips) {
                     changed = true;
                 }
                 if (i + 1 < routeTrips.length) {
-                    curH += getShiftGapMins(t.kind, routeTrips[i + 1].kind) / 60;
-                    for (const d of rDelays) {
-                        if (d.after_slot === i + 1) curH += Number(d.duration_h || 0);
-                    }
+                    const slotDelays = rDelays.filter(d => d.after_slot === i + 1);
+                    const tr = getEffectiveTransition(t.kind, routeTrips[i + 1].kind, slotDelays);
+                    for (const d of slotDelays) curH += Number(d.duration_h || 0);
+                    curH += tr.remShiftMins / 60;
                 }
             }
             for (const d of rDelays) {
@@ -705,8 +712,8 @@ function rbBuildSection(containerId, countId, trips) {
         </div>
     `;
 
-    function renderShiftGap(prevTrip, nextTrip, cursorRef, maxHours) {
-        const mins = getShiftGapMins(prevTrip.kind, nextTrip.kind);
+    function renderShiftGap(prevTrip, nextTrip, cursorRef, tr) {
+        const mins = tr ? tr.remShiftMins : getShiftGapMins(prevTrip.kind, nextTrip.kind);
         if (!mins || mins <= 0) return '';
         const gapH = mins / 60;
         const exactStart = cursorRef.h;
@@ -714,10 +721,13 @@ function rbBuildSection(containerId, countId, trips) {
         const endH = Math.round((exactStart + gapH) * 10) / 10;
         cursorRef.h = exactStart + gapH;
         const posStyle = `style="left:${(exactStart * PX_PER_HR).toFixed(1)}px;width:${Math.max(gapH * PX_PER_HR - 3, 30).toFixed(1)}px;"`;
+        const tip = (tr && tr.shutdownMins > 0)
+            ? `Remaining shifting time gap: ${fmtMinsLabel(mins)} (${fmtMinsLabel(tr.baseShiftMins)} master &minus; ${fmtMinsLabel(tr.shutdownMins)} covered in shutdown)`
+            : `Shifting time gap: ${rbEsc(prevTrip.kind)} &rarr; ${rbEsc(nextTrip.kind)} (${fmtMinsLabel(mins)} from Vessel Shifting Master)`;
         return `
             <div class="rb-shift-gap"
                  ${posStyle}
-                 title="Shifting time gap: ${rbEsc(prevTrip.kind)} &rarr; ${rbEsc(nextTrip.kind)} (${fmtMinsLabel(mins)} from Vessel Shifting Master)">
+                 title="${tip}">
                 <span class="rb-shift-title">&rlarr; Shifting</span>
                 <span class="rb-shift-dur">${fmtMinsLabel(mins)}</span>
                 <span class="rb-shift-span">${fmtClock(startH)}&ndash;${fmtClock(endH)}</span>
@@ -746,19 +756,20 @@ function rbBuildSection(containerId, countId, trips) {
         const rid = String(r.id);
         const items = byRoute[rid] || [];
         const delayItems = delaysByRoute[rid] || [];
-        const hasAutoMorning = items.some(x => x.is_auto_morning);
-        const cursorRef = { h: (!hasAutoMorning && (items.length || delayItems.length)) ? planOffsetH : 0 };
+        const hasMorningSlot = items.some(x => x.morning_commenced && !prevAllocMap[`${x.kind}:${x.id}:${rid}`]);
+        const cursorRef = { h: (!hasMorningSlot && (items.length || delayItems.length)) ? planOffsetH : 0 };
         let cardsHtml = '';
         let plannedCargo = 0;
         for (const d of delayItems) {
             if (d.after_slot === 0) {
-                if (!hasAutoMorning && cursorRef.h < planOffsetH) cursorRef.h = planOffsetH;
+                if (!hasMorningSlot && cursorRef.h < planOffsetH) cursorRef.h = planOffsetH;
                 cardsHtml += renderDelayCard(d, cursorRef, maxHours);
             }
         }
         for (let i = 0; i < items.length; i++) {
             const curItem = items[i];
-            if (curItem.is_auto_morning) {
+            const prevRef = prevAllocMap[`${curItem.kind}:${curItem.id}:${rid}`];
+            if (curItem.morning_commenced && !prevRef) {
                 const mMin = curItem.morning_start_h != null ? Number(curItem.morning_start_h) : 0;
                 if (cursorRef.h < mMin - 1e-6) cursorRef.h = mMin;
             } else if (cursorRef.h < planOffsetH) {
@@ -777,10 +788,12 @@ function rbBuildSection(containerId, countId, trips) {
 
             cardsHtml += renderCard(curItem, false, cursorRef, maxHours);
             if (i + 1 < items.length) {
-                cardsHtml += renderShiftGap(curItem, items[i + 1], cursorRef, maxHours);
-                for (const d of delayItems) {
-                    if (d.after_slot === i + 1) cardsHtml += renderDelayCard(d, cursorRef, maxHours);
+                const slotDelays = delayItems.filter(d => d.after_slot === i + 1);
+                const tr = getEffectiveTransition(curItem.kind, items[i + 1].kind, slotDelays);
+                for (const d of slotDelays) {
+                    cardsHtml += renderDelayCard(d, cursorRef, maxHours);
                 }
+                cardsHtml += renderShiftGap(curItem, items[i + 1], cursorRef, tr);
             }
         }
         for (const d of delayItems) {
@@ -1030,7 +1043,7 @@ function rbComputeAfterSlot(row, clientX) {
         const r = vc.getBoundingClientRect();
         if (clientX > (r.left + r.width / 2)) slot++;
     }
-    const storedSlot = slot >= vesselCards.length ? null : slot;
+    const storedSlot = slot;
     let barX = 6;
     if (vesselCards.length === 0) {
         barX = 6;
