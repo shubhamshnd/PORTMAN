@@ -470,7 +470,7 @@ SELECT
     ih.gst_ack_date,
 
     il.rate,
-    il.quantity,
+    COALESCE(il_sum.total_quantity, il.quantity) AS quantity,
     il.uom,
     il.sac_code,
     il.hsn_sac,
@@ -515,6 +515,12 @@ LEFT JOIN LATERAL (
     LIMIT 1
 ) il ON TRUE
 
+LEFT JOIN LATERAL (
+    SELECT SUM(quantity) AS total_quantity
+    FROM invoice_lines
+    WHERE invoice_id = ih.id
+) il_sum ON TRUE
+
 {where_sql}
 
 ORDER BY ih.invoice_date::date DESC NULLS LAST, ih.id DESC
@@ -549,6 +555,24 @@ ORDER BY ih.invoice_date::date DESC NULLS LAST, ih.id DESC
         ORDER BY created_date, id
     """)
     cn_rows = [dict(r) for r in cur.fetchall()]
+
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS rp02_revenue_overrides (
+            invoice_no     TEXT PRIMARY KEY,
+            cargo_volume   TEXT,
+            barcode        TEXT,
+            booking_status TEXT,
+            updated_by     TEXT,
+            updated_at     TIMESTAMP DEFAULT NOW()
+        )
+    """)
+    conn.commit()
+    cur.execute("SELECT invoice_no, cargo_volume, barcode, booking_status FROM rp02_revenue_overrides")
+    overrides = {
+        str(ov['invoice_no'] or '').strip().upper(): dict(ov)
+        for ov in cur.fetchall()
+        if (ov.get('invoice_no') or '').strip()
+    }
     conn.close()
 
     out = []
@@ -602,6 +626,7 @@ ORDER BY ih.invoice_date::date DESC NULLS LAST, ih.id DESC
         clean_grp = revenue.clean_service_text(raw_grouping)
 
         out.append({
+            'id': r.get('id'),
             'invoice_no': r.get('invoice_number') or '',
             'group_type': (
                 'Group'
@@ -623,7 +648,7 @@ ORDER BY ih.invoice_date::date DESC NULLS LAST, ih.id DESC
                 if 'berth hire' in clean_grp.lower()
                 else 'Cargo Handling'
             ),
-            'cargo_volume': '',
+            'cargo_volume': ('YES' if gl_code == '4101076010' else ''),
 
             'date': str(inv_date)[:10] if inv_date else '',
 
@@ -632,7 +657,7 @@ ORDER BY ih.invoice_date::date DESC NULLS LAST, ih.id DESC
             'gl_code': gl_code,
             'grouping': clean_grp,
 
-            'qty': r.get('quantity'),
+            'qty': round(float(r['quantity']), 3) if r.get('quantity') is not None else None,
             'rate': r.get('rate'),
 
             'tax_category': (
@@ -666,6 +691,8 @@ ORDER BY ih.invoice_date::date DESC NULLS LAST, ih.id DESC
             ),
             'ack_no': r.get('gst_ack_number') or '',
 
+            'barcode': '',
+            'booking_status': '',
             'tds_tcs': tds_amount,
             'net_receivable': net_receivable,
             'days': days,
@@ -735,6 +762,21 @@ ORDER BY ih.invoice_date::date DESC NULLS LAST, ih.id DESC
     # register. This keeps both Live and Backdated data consistent.
     out.extend(revenue.get_register_rows(month, year))
 
+    for row in out:
+        if str(row.get('source') or '').lower() == 'backdated':
+            if not (row.get('cargo_volume') or '').strip() and str(row.get('gl_code') or '').strip() == '4101076010':
+                row['cargo_volume'] = 'YES'
+            continue
+        inv_key = str(row.get('invoice_no') or '').strip().upper()
+        ov = overrides.get(inv_key)
+        if ov:
+            if ov.get('cargo_volume') is not None:
+                row['cargo_volume'] = ov['cargo_volume']
+            if ov.get('barcode') is not None:
+                row['barcode'] = ov['barcode']
+            if ov.get('booking_status') is not None:
+                row['booking_status'] = ov['booking_status']
+
     if from_date_obj or to_date_obj:
         def _row_date(row):
             value = row.get('date')
@@ -763,6 +805,59 @@ ORDER BY ih.invoice_date::date DESC NULLS LAST, ih.id DESC
         'from_date': from_date,
         'to_date': to_date
     })
+
+
+@bp.route('/api/module/RP02/revenue/row/update', methods=['POST'])
+@upload_required
+def revenue_live_row_update():
+    data = request.get_json(silent=True) or {}
+    inv_no = str(data.get('invoice_no') or '').strip()
+    if not inv_no:
+        return jsonify({'error': 'Missing invoice_no'}), 400
+
+    raw_cv = str(data.get('cargo_volume') or '').strip()
+    if raw_cv.upper() in ('YES', 'NO'):
+        cargo_volume = raw_cv.upper()
+    else:
+        cargo_volume = raw_cv
+    barcode = str(data.get('barcode') or '').strip()
+    booking_status = str(data.get('booking_status') or '').strip()
+    user = session.get('username') or ''
+
+    conn = get_db()
+    cur = get_cursor(conn)
+    try:
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS rp02_revenue_overrides (
+                invoice_no     TEXT PRIMARY KEY,
+                cargo_volume   TEXT,
+                barcode        TEXT,
+                booking_status TEXT,
+                updated_by     TEXT,
+                updated_at     TIMESTAMP DEFAULT NOW()
+            )
+        """)
+        cur.execute("""
+            INSERT INTO rp02_revenue_overrides (invoice_no, cargo_volume, barcode, booking_status, updated_by, updated_at)
+            VALUES (%s, %s, %s, %s, %s, NOW())
+            ON CONFLICT (invoice_no) DO UPDATE SET
+                cargo_volume   = EXCLUDED.cargo_volume,
+                barcode        = EXCLUDED.barcode,
+                booking_status = EXCLUDED.booking_status,
+                updated_by     = EXCLUDED.updated_by,
+                updated_at     = NOW()
+        """, [inv_no, cargo_volume, barcode, booking_status, user])
+        conn.commit()
+        return jsonify({
+            'ok': True,
+            'invoice_no': inv_no,
+            'cargo_volume': cargo_volume,
+            'barcode': barcode,
+            'booking_status': booking_status,
+        })
+    finally:
+        cur.close()
+        conn.close()
 
 # ── Revenue Register — backdated upload ─────────────────────────────────────
 
