@@ -1119,6 +1119,21 @@ def _fetch():
                      CASE WHEN COALESCE(ll.quantity, 0) > 0 THEN 0 ELSE 1 END,
                      ll.to_time DESC NULLS LAST,
                      ll.id DESC
+        ),
+        vcn_lueu_route AS (
+            SELECT DISTINCT ON (ll.source_id, ll.barge_name)
+                   ll.source_id,
+                   ll.barge_name,
+                   ll.route_name  AS last_route_name,
+                   ll.berth_name  AS last_berth_name
+            FROM lueu_lines ll
+            WHERE ll.is_deleted IS NOT TRUE
+              AND ll.source_type = 'VCN'
+              AND COALESCE(TRIM(ll.route_name), '') <> ''
+            ORDER BY ll.source_id, ll.barge_name,
+                     ll.entry_date DESC NULLS LAST,
+                     ll.to_time DESC NULLS LAST,
+                     ll.id DESC
         )
         SELECT b.id, b.barge_name, b.trip_number, b.cargo_name, b.discharge_quantity,
                b.discharge_quantity AS bl_qty,
@@ -1129,8 +1144,8 @@ def _fetch():
                dl.last_discharge_qty,
                dl.last_discharge_date,
                dl.last_to_time,
-               dl.last_route_name,
-               dl.last_berth_name,
+               COALESCE(NULLIF(TRIM(dl.last_route_name), ''), dr.last_route_name) AS last_route_name,
+               COALESCE(NULLIF(TRIM(dl.last_berth_name), ''), dr.last_berth_name) AS last_berth_name,
                b.contractor_name, h.doc_num AS doc_num, h.vessel_name, h.operation_type,
                b.trip_start, b.along_side_vessel, b.commenced_loading,
                b.completed_loading, b.cast_off_mv, b.anchored_gull_island,
@@ -1144,6 +1159,9 @@ def _fetch():
         LEFT JOIN vcn_lueu_last dl
                ON dl.source_id = h.vcn_id
               AND dl.barge_name = CONCAT(b.barge_name, ' / ', COALESCE(b.trip_number::text, '1'))
+        LEFT JOIN vcn_lueu_route dr
+               ON dr.source_id = h.vcn_id
+              AND dr.barge_name = CONCAT(b.barge_name, ' / ', COALESCE(b.trip_number::text, '1'))
         WHERE COALESCE(b.barge_name, '') <> ''
     ''')
     barges = cur.fetchall()
@@ -1172,6 +1190,20 @@ def _fetch():
                      CASE WHEN COALESCE(ll.quantity, 0) > 0 THEN 0 ELSE 1 END,
                      ll.to_time DESC NULLS LAST,
                      ll.id DESC
+        ),
+        mbc_lueu_route AS (
+            SELECT DISTINCT ON (ll.source_id)
+                   ll.source_id,
+                   ll.route_name  AS last_route_name,
+                   ll.berth_name  AS last_berth_name
+            FROM lueu_lines ll
+            WHERE ll.is_deleted IS NOT TRUE
+              AND ll.source_type = 'MBC'
+              AND COALESCE(TRIM(ll.route_name), '') <> ''
+            ORDER BY ll.source_id,
+                     ll.entry_date DESC NULLS LAST,
+                     ll.to_time DESC NULLS LAST,
+                     ll.id DESC
         )
         SELECT m.id, m.mbc_name, m.doc_num, m.cargo_name, m.bl_quantity,
                m.bl_quantity AS bl_qty,
@@ -1182,8 +1214,8 @@ def _fetch():
                dl.last_discharge_qty,
                dl.last_discharge_date,
                dl.last_to_time,
-               dl.last_route_name,
-               dl.last_berth_name,
+               COALESCE(NULLIF(TRIM(dl.last_route_name), ''), dr.last_route_name) AS last_route_name,
+               COALESCE(NULLIF(TRIM(dl.last_berth_name), ''), dr.last_berth_name) AS last_berth_name,
                m.quantity_uom, m.load_port, m.operation_type,
                lp.arrived_load_port,
                lp.alongside_berth      AS lp_alongside_berth,
@@ -1198,6 +1230,7 @@ def _fetch():
         LEFT JOIN LATERAL (SELECT * FROM mbc_discharge_port_lines x WHERE x.mbc_id = m.id ORDER BY x.id LIMIT 1) dp ON TRUE
         LEFT JOIN mbc_lueu_sums ds ON ds.source_id = m.id
         LEFT JOIN mbc_lueu_last dl ON dl.source_id = m.id
+        LEFT JOIN mbc_lueu_route dr ON dr.source_id = m.id
         WHERE COALESCE(m.mbc_name, '') <> ''
     ''')
     mbcs = cur.fetchall()
@@ -1677,17 +1710,23 @@ def share_board(now=None, fresh=False):
             raw_allocs = trimmed
 
         cdt = t.get('commenced_dt')
-        is_morning_commenced = bool(morning_active and cdt is not None and morning_start <= cdt < morning_end)
+        # Active in 6 AM - 10 AM slot: either commenced in [06:00, 10:00) OR already ongoing before 06:00 with balance > 0
+        is_morning_commenced = bool(
+            morning_active
+            and cdt is not None
+            and cdt < morning_end
+            and (cdt >= morning_start or total_qty > 0)
+        )
         morning_start_h = (
             round(max(0.0, min(4.0, (cdt - morning_start).total_seconds() / 3600.0)), 2)
             if is_morning_commenced and cdt is not None else None
         )
 
-        # From 6 AM until plan is manually set/frozen: auto-show morning-commenced vessel without plan
+        # From 6 AM until plan is manually set/frozen: auto-show morning/ongoing vessel without plan
         if is_morning_commenced and not raw_allocs:
             auto_route = None
             ops_r = (t.get('ops_route_name') or '').strip().upper()
-            if ops_r and ops_r in route_by_upper and str(route_by_upper[ops_r]['id']) in valid_route_map:
+            if ops_r and ops_r in route_by_upper:
                 auto_route = route_by_upper[ops_r]
             ops_b_raw = (t.get('ops_berth_name') or '').strip()
             ops_b_parts = [p.strip().upper() for p in ops_b_raw.split(',') if p.strip()]
@@ -1716,7 +1755,7 @@ def share_board(now=None, fresh=False):
                 }]
 
         if is_morning_commenced:
-            first_a = raw_allocs[0] if raw_allocs and str(raw_allocs[0]['route_id']) in valid_route_map else None
+            first_a = raw_allocs[0] if raw_allocs and (raw_allocs[0].get('is_auto_morning') or str(raw_allocs[0]['route_id']) in valid_route_map) else None
             morning_running.append({
                 'kind': t['kind'],
                 'id': t['id'],
@@ -1724,7 +1763,7 @@ def share_board(now=None, fresh=False):
                 'trip_label': t.get('trip_label') or '',
                 'cargo': t.get('cargo') or '',
                 'via': t.get('via') or '',
-                'commenced_clock': t.get('commenced_clock') or '',
+                'commenced_clock': ('6:00 AM (Cont.)' if (is_morning_commenced and cdt < morning_start) else (t.get('commenced_clock') or '')),
                 'commenced_at': t.get('commenced_at') or '',
                 'morning_start_h': morning_start_h,
                 'bl_qty': round(float(t['bl_qty']), 1) if t.get('bl_qty') is not None else 0,
@@ -1742,12 +1781,13 @@ def share_board(now=None, fresh=False):
             })
 
         # Never show cargo on a route whose BRN01 TPH is 0 or blank for this cargo
-        allocs = [a for a in raw_allocs if str(a['route_id']) in valid_route_map]
+        # (unless auto-placed on its active ongoing LUEU operational route)
+        allocs = [a for a in raw_allocs if a.get('is_auto_morning') or str(a['route_id']) in valid_route_map]
 
         cards = []
         allocated_sum = sum(float(a['qty']) for a in allocs)
         remaining_qty = max(0.0, total_qty - allocated_sum) if total_qty > 0 else (0.0 if allocs else 0.0)
-        is_split = len(allocs) > 1 or (allocs and remaining_qty > 0.01)
+        is_split = bool(len(allocs) > 1 or (allocs and remaining_qty > 0.01))
 
         def _make_card(qty_val, route_id, route_name, prio, card_berth_id=None, card_berth_name=None, alloc_id=None, is_auto_m=False):
             ctype, ccat, un_map, _ = _calc_tph_map(t, qty_val, route_id, None)
@@ -1796,7 +1836,7 @@ def share_board(now=None, fresh=False):
                 'last_discharge_at': t.get('last_discharge_at') or '',
                 'morning_commenced': is_morning_commenced,
                 'is_ongoing': bool(cdt is not None),
-                'commenced_clock': t.get('commenced_clock') or '',
+                'commenced_clock': ('6:00 AM (Cont.)' if (is_morning_commenced and cdt < morning_start) else (t.get('commenced_clock') or '')),
                 'commenced_at': t.get('commenced_at') or '',
                 'morning_start_h': morning_start_h,
                 'is_auto_morning': bool(is_auto_m),
