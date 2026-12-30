@@ -1,10 +1,10 @@
 {% extends "base.html" %}
-{% import "_rp03_gantt.html" as g %}
+{% import "_rp03_route_board.html" as rb %}
 
 {% block title %}Arrival Planner — RP03{% endblock %}
 
 {% block head %}
-{{ g.gantt_css() }}
+{{ rb.route_board_css() }}
 <style>
     .page-header { display:flex; align-items:center; gap:12px; margin-bottom:6px; }
     .page-header h2 { margin:0; font-size:18px; color:var(--text-primary); }
@@ -12,13 +12,7 @@
                     font-size:11px; font-weight:700; letter-spacing:.5px; }
     .breadcrumb { font-size:11px; color:var(--text-secondary); margin-bottom:14px; }
     .breadcrumb a { color:#4a90d9; text-decoration:none; }
-    .summary { display:flex; flex-wrap:wrap; gap:8px; align-items:center;
-               margin-bottom:12px; font-size:12px; color:var(--text-secondary); }
-    .pill { background:var(--bg-secondary); border:1px solid var(--border-color);
-            border-radius:20px; padding:4px 12px; }
-    .pill b { color:var(--text-primary); }
-    .pill.warn b { color:#e53e3e; }
-    .btn-refresh { margin-left:auto; background:#4a90d9; color:#fff; border:none;
+    .btn-refresh { background:#4a90d9; color:#fff; border:none;
                    border-radius:4px; padding:6px 14px; font-size:12px; cursor:pointer; text-decoration:none; }
     .btn-share { background:#805ad5; color:#fff; border:none; border-radius:4px; padding:6px 14px;
                  font-size:12px; cursor:pointer; }
@@ -47,26 +41,12 @@
 </div>
 <div class="breadcrumb"><a href="/">Home</a> / Reports / Arrival Planner</div>
 
-{% set c = board.counts %}
-<div class="summary">
-    <span class="pill"><b>{{ c.at_port }}</b> at port</span>
-    <span class="pill"><b>{{ c.next24 }}</b> arriving in 24 h</span>
-    <span class="pill"><b>{{ c.inbound }}</b> on the way</span>
-    {% if c.jaigarh %}<span class="pill" title="At or sailed from Jaigarh, no MBC01 document yet"><b>{{ c.jaigarh }}</b> from Jaigarh feed</span>{% endif %}
-    {% if c.overdue %}<span class="pill warn"><b>{{ c.overdue }}</b> overdue</span>{% endif %}
-    {% if c.missed %}<span class="pill warn"><b>{{ c.missed }}</b> missed a tide</span>{% endif %}
-    {% if c.clashes %}<span class="pill warn"><b>{{ c.clashes }}</b> berth clash{{ '' if c.clashes == 1 else 'es' }}</span>{% endif %}
-    <span class="pill">as of {{ board.now.strftime('%d-%m-%Y %H:%M') }} IST</span>
-    <a class="btn-refresh" href="{{ url_for('RP03.index') }}">Refresh</a>
-    {% if is_admin %}<button type="button" class="btn-share" onclick="document.getElementById('share').showModal()">Customer access</button>{% endif %}
-</div>
-
-{{ g.gantt(board, 'staff' if permissions.can_edit else 'view', url_for('RP03.assign')) }}
+{{ rb.route_board(share_data, 'view', '', url_for('RP03.board_data'), is_admin) }}
 
 {% if is_admin %}
 <dialog class="share" id="share">
     <h3>Customer access <button type="button" class="sec" onclick="this.closest('dialog').close()">Close</button></h3>
-    <div>The customer sees this same board and sets <b>route</b> and <b>priority</b> (berth stays with you). Share this link with the login ID and password:</div>
+    <div>The customer sees this same <b>10:00 AM &ndash; 6:00 AM</b> Route board and plans <b>routes</b>, <b>eligible berths</b>, and <b>shutdowns</b>. Share this link with the login ID and password:</div>
     <div style="margin:6px 0;"><input type="text" readonly value="{{ share_link }}" style="width:420px;" onclick="this.select()">
         <button type="button" class="sec" onclick="navigator.clipboard.writeText(this.previousElementSibling.value);this.textContent='Copied'">Copy link</button></div>
     {% if share_secret %}<div class="secret">Login <code>{{ share_secret.username }}</code> &nbsp; password <code>{{ share_secret.password }}</code><br>
@@ -80,29 +60,28 @@
     </form>
     {% if share_users %}
     <table>
-        <tr><th>Login ID</th><th>For</th><th>Status</th><th>Last login</th><th>Created</th><th></th></tr>
+        <tr><th>Login ID</th><th>For</th><th>Status</th><th>Last login</th><th></th></tr>
         {% for u in share_users %}
         <tr>
-            <td><b>{{ u.username }}</b></td><td>{{ u.label or '' }}</td>
-            <td>{{ 'Active' if u.is_active else 'Switched off' }}</td>
-            <td>{{ u.last_login_at.strftime('%d-%m-%Y %H:%M') if u.last_login_at else '—' }}{% if u.last_login_ip %} <span style="color:var(--text-secondary)">({{ u.last_login_ip }})</span>{% endif %}</td>
-            <td>{{ u.created_by or '' }} {{ u.created_at.strftime('%d-%m-%Y') }}</td>
-            <td style="white-space:nowrap;">
-                <form method="post" action="{{ url_for('RP03.share_active', user_id=u.id) }}" style="display:inline;">
+            <td><b>{{ u.username }}</b></td>
+            <td>{{ u.label or '—' }}</td>
+            <td>{{ 'Active' if u.is_active else 'Off' }}</td>
+            <td>{{ u.last_login_at.strftime('%d-%m %H:%M') if u.last_login_at else 'never' }}{% if u.last_login_ip %} · {{ u.last_login_ip }}{% endif %}</td>
+            <td style="display:flex;gap:4px;">
+                <form method="post" action="{{ url_for('RP03.share_active', user_id=u.id) }}">
                     <input type="hidden" name="active" value="{{ '0' if u.is_active else '1' }}">
-                    <button class="{{ 'off' if u.is_active else 'on' }}">{{ 'Switch off' if u.is_active else 'Switch on' }}</button></form>
-                <form method="post" action="{{ url_for('RP03.share_password', user_id=u.id) }}" style="display:inline;"
-                      onsubmit="return confirm('Give {{ u.username }} a new password? The old one stops working.')">
+                    <button type="submit" class="{{ 'off' if u.is_active else 'on' }}">{{ 'Switch off' if u.is_active else 'Switch on' }}</button>
+                </form>
+                <form method="post" action="{{ url_for('RP03.share_password', user_id=u.id) }}">
                     <input type="hidden" name="username" value="{{ u.username }}">
-                    <button class="sec">New password</button></form>
+                    <button type="submit" class="sec">New password</button>
+                </form>
             </td>
         </tr>
         {% endfor %}
     </table>
     {% endif %}
 </dialog>
-{# Reopen after create / reset / switch so the one-time password or error is not missed. #}
-<script>if ({{ 'true' if (share_secret or share_error) else 'false' }} || location.hash === '#share') {
-    history.replaceState(null, '', location.pathname); document.getElementById('share').showModal(); }</script>
+{% if share_secret or share_error %}<script>document.getElementById('share').showModal();</script>{% endif %}
 {% endif %}
 {% endblock %}

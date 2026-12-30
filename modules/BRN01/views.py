@@ -69,15 +69,23 @@ def brn01_save():
         return jsonify({"error": "No edit permission for BRN01"}), 403
 
     data = request.get_json(silent=True) or {}
+    username = session.get("username") or "unknown"
+
+    if isinstance(data.get("rows"), list):
+        updated = model.save_matrix_rows(data["rows"], username=username)
+        payload = model.get_matrix_data(
+            berth_filter=(data.get("berth_filter") or "").strip() or None,
+            route_filter=(data.get("route_filter") or "").strip() or None,
+        )
+        payload["permissions"] = perms
+        payload["updated_count"] = updated
+        return jsonify(payload)
+
     berth_used = (data.get("berth_used") or "").strip()
     route_used = (data.get("route_used") or "").strip()
     cargo_values = data.get("cargo_values")
-    username = session.get("username") or "unknown"
-
-    if not berth_used or not route_used:
-        return jsonify({"error": "Berth and Route are required."}), 400
-    if not isinstance(cargo_values, dict):
-        return jsonify({"error": "cargo_values must be an object."}), 400
+    if not berth_used or not route_used or not isinstance(cargo_values, dict):
+        return jsonify({"error": "Provide rows[] or berth_used, route_used, cargo_values."}), 400
 
     try:
         row_id = model.save_berth_route_cargo_values(
@@ -96,6 +104,32 @@ def brn01_save():
     payload["permissions"] = perms
     payload["saved_id"] = row_id
     return jsonify(payload)
+
+
+@bp.route("/api/module/BRN01/add", methods=["POST"])
+@login_required
+def brn01_add():
+    perms = _get_perms()
+    if not _can_edit(perms):
+        return jsonify({"error": "No add permission for BRN01"}), 403
+
+    data = request.get_json(silent=True) or {}
+    berth_used = (data.get("berth_used") or "").strip()
+    route_used = (data.get("route_used") or "").strip()
+    username = session.get("username") or "unknown"
+
+    try:
+        new_id = model.add_berth_route(berth_used, route_used, username=username)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    payload = model.get_matrix_data(
+        berth_filter=(data.get("berth_filter") or "").strip() or None,
+        route_filter=(data.get("route_filter") or "").strip() or None,
+    )
+    payload["permissions"] = perms
+    payload["new_id"] = new_id
+    return jsonify(payload), 201
 
 
 @bp.route("/api/module/BRN01/delete", methods=["POST"])
