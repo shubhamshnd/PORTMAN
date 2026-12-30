@@ -101,9 +101,10 @@ async function saveRevenueRow(rowData) {
             net_receivable: rowData.net_receivable
         };
     } else {
-        // Live update only needs the three editable values.
+        // Live update sends invoice_no key and the three editable values.
         payload = {
             id: rowData.id,
+            invoice_no: rowData.invoice_no || '',
             barcode: rowData.barcode || '',
             cargo_volume: rowData.cargo_volume || '',
             booking_status: rowData.booking_status || ''
@@ -222,11 +223,14 @@ function revInit() {
                 title: 'Cargo Volume',
                 field: 'cargo_volume',
                 width: 120,
-                editor: 'input',
+                editor: 'list',
                 editorParams: {
-                    elementAttributes: {
-                        maxlength: '100'
-                    }
+                    values: {
+                        'YES': 'YES',
+                        'NO': 'NO',
+                        '': '(Blank)'
+                    },
+                    clearable: true
                 },
                 cellEdited: undefined
             },
