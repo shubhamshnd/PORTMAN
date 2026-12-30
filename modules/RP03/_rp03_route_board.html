@@ -1,0 +1,1204 @@
+{# Shared Route (Y-axis) x Time Required (X-axis) FIFO Drag-and-Drop Board
+   Used by both /module/RP03/ (mode='staff') and /rp03/share/ (mode='customer'). #}
+
+{% macro route_board_css() %}
+<style>
+    .rb-topbar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin-bottom:10px; }
+    .rb-summary { display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:12px; color:var(--text-secondary,#64748b); }
+    .rb-pill { background:var(--bg-secondary,#fff); border:1px solid var(--border-color,#cbd5e1); border-radius:20px; padding:4px 12px; }
+    .rb-pill b { color:var(--text-primary,#0f172a); }
+    .rb-pill.warn b { color:#dc2626; }
+    .rb-pill.tide { background:#eff6ff; border-color:#bfdbfe; color:#1e3a8a; }
+    .rb-pill.frozen-pill { background:#fef2f2; border-color:#fca5a5; color:#991b1b; font-weight:700; display:none; }
+    .rb-tide-high { font-weight:700; color:#0369a1; }
+    .rb-tide-low { color:#64748b; }
+    .rb-actions { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-left:auto; }
+    .rb-btn-freeze { background:#0f766e; color:#fff; border:none; border-radius:6px; padding:6px 12px; font-size:11px; font-weight:700; cursor:pointer; }
+    .rb-btn-freeze:hover { background:#115e59; }
+    .rb-btn-freeze.is-frozen { background:#dc2626; }
+    .rb-btn-freeze.is-frozen:hover { background:#b91c1c; }
+    .rb-btn-refresh { background:#2563eb; color:#fff; border:none; border-radius:6px; padding:6px 12px; font-size:11px; font-weight:700; cursor:pointer; }
+    .rb-btn-refresh:hover { background:#1d4ed8; }
+    .rb-delay-palette.is-frozen { opacity:.45; pointer-events:none; }
+    .rb-delay-palette { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+    .rb-delay-chip { display:inline-flex; align-items:center; gap:6px; padding:5px 10px; border-radius:6px; font-size:11px; font-weight:700; cursor:grab; user-select:none; box-shadow:0 1px 2px rgba(15,23,42,.1); border:1px solid; }
+    .rb-delay-chip:active { cursor:grabbing; }
+    .rb-delay-chip.rmhs { background:#fff7ed; color:#c2410c; border-color:#fb923c; }
+    .rb-delay-chip.port { background:#f5f3ff; color:#6d28d9; border-color:#a78bfa; }
+    .rb-delay-chip-in { width:44px; border:1px solid rgba(148,163,184,.7); border-radius:4px; background:#fff; font-size:11px; font-weight:700; color:#0f172a; text-align:right; padding:1px 4px; outline:none; }
+    .rb-card.delay-rmhs { background:#fff7ed; border-color:#fed7aa; border-left:4px solid #ea580c; }
+    .rb-card.delay-port { background:#f5f3ff; border-color:#ddd6fe; border-left:4px solid #7c3aed; }
+    .rb-kind.rmhs { background:#ea580c; }
+    .rb-kind.port { background:#7c3aed; }
+    .rb-note-in { flex:1; min-width:0; border:1px solid #cbd5e1; border-radius:4px; background:#fff; font-size:10px; color:#0f172a; padding:2px 6px; outline:none; }
+    .rb-note-in:focus { background:#fff; border-color:#64748b; }
+    .rb-shift-gap { position:absolute; top:8px; z-index:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; height:112px; padding:4px; border-radius:8px; border:1px dashed #64748b; background:repeating-linear-gradient(-45deg,#f8fafc,#f8fafc 5px,#e2e8f0 5px,#e2e8f0 10px); color:#334155; font-size:10px; text-align:center; user-select:none; overflow:hidden; box-sizing:border-box; }
+    .rb-drop-bar { position:absolute; top:8px; bottom:8px; width:4px; background:#2563eb; border-radius:2px; z-index:6; pointer-events:none; box-shadow:0 0 0 2px rgba(37,99,235,.22); }
+    .rb-shift-title { font-weight:700; color:#0f172a; font-size:9px; text-transform:uppercase; letter-spacing:.3px; }
+    .rb-shift-dur { font-weight:700; color:#1e3a8a; }
+    .rb-shift-span { font-size:9px; color:#475569; }
+    .rb-toast { font-size:12px; font-weight:600; padding:4px 12px; border-radius:20px; background:#dcfce7; color:#166534; border:1px solid #86efac; display:none; }
+    .rb-hint { font-size:12px; color:var(--text-secondary,#64748b); margin:0 0 14px; }
+
+    .rb-section { background:var(--bg-primary,#fff); border:1px solid var(--border-color,#cbd5e1); border-radius:8px; margin-bottom:18px; overflow:hidden; box-shadow:0 1px 4px rgba(15,23,42,.06); }
+    .rb-sec-head { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 14px; color:#fff; }
+    .rb-sec-head.arrived { background:#0f766e; }
+    .rb-sec-head.nexttide { background:#1e40af; }
+    .rb-sec-head h3 { margin:0; font-size:14px; font-weight:700; display:flex; align-items:center; gap:8px; color:#fff; }
+    .rb-sec-badge { background:rgba(255,255,255,.22); padding:2px 9px; border-radius:999px; font-size:11px; font-weight:700; }
+    .rb-sec-sub { font-size:11px; opacity:.9; }
+
+    .rb-split { display:grid; grid-template-columns:1fr 275px; align-items:stretch; }
+    .rb-unassigned-col { border-left:2px solid #94a3b8; background:rgba(254,243,199,.32); display:flex; flex-direction:column; min-height:220px; transition:background .12s ease; }
+    .rb-unassigned-col.drag-over { background:#dbeafe !important; outline:2px dashed #2563eb; outline-offset:-2px; }
+    .rb-unassigned-head { padding:8px 12px; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.4px; color:#92400e; background:rgba(254,243,199,.75); border-bottom:2px solid #94a3b8; display:flex; align-items:center; justify-content:space-between; height:36px; }
+    .rb-unassigned-list { padding:8px; display:flex; flex-direction:column; gap:8px; flex:1; }
+    @media (max-width:900px) { .rb-split { grid-template-columns:1fr; } .rb-unassigned-col { border-left:none; border-top:2px solid #94a3b8; } }
+
+    .rb-scroll { overflow-x:auto; }
+    .rb-matrix { min-width:100%; }
+
+    .rb-axis-row { display:grid; grid-template-columns:175px 1fr; background:var(--bg-secondary,#f8fafc); border-bottom:2px solid #94a3b8; }
+    .rb-axis-y { position:sticky; left:0; z-index:8; background:var(--bg-secondary,#f8fafc); padding:8px 12px; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.4px; color:var(--text-primary,#334155); border-right:2px solid #94a3b8; display:flex; align-items:center; justify-content:space-between; height:36px; }
+    .rb-axis-x { position:relative; height:36px; overflow:hidden; }
+    .rb-tick { position:absolute; top:0; bottom:0; border-left:1px dashed #94a3b8; padding:9px 5px 0; font-size:10px; font-weight:700; color:var(--text-secondary,#475569); white-space:nowrap; z-index:2; }
+    .rb-tick.end-tick { transform:translateX(-100%); border-left:none; border-right:1px dashed #94a3b8; padding:9px 5px 0; }
+    .rb-morning-zone { position:absolute; top:0; bottom:0; left:0; background:rgba(254,243,199,.42); border-right:2px solid #f59e0b; pointer-events:none; z-index:0; }
+    .rb-axis-morning-zone { position:absolute; top:0; bottom:0; left:0; background:rgba(254,243,199,.68); border-right:2px solid #f59e0b; pointer-events:none; z-index:1; }
+    .rb-axis-morning-tag { position:absolute; top:2px; right:6px; font-size:8px; font-weight:800; letter-spacing:.35px; color:#b45309; background:rgba(255,255,255,.78); padding:0 4px; border-radius:3px; }
+    .rb-tick.plan-start-tick { border-left:2px solid #0f766e; color:#0f766e; }
+
+    .rb-row { display:grid; grid-template-columns:175px 1fr; border-bottom:1px solid var(--border-color,#e2e8f0); min-height:128px; transition:background .12s ease, opacity .12s ease; }
+    .rb-row:last-child { border-bottom:none; }
+    .rb-row.drag-over { background:#dbeafe !important; outline:2px dashed #2563eb; outline-offset:-2px; }
+    .rb-row.drag-valid { background:rgba(220,252,231,.45); }
+    .rb-row.drag-invalid { opacity:.38; background:#f8fafc; }
+
+    .rb-y-cell { position:sticky; left:0; z-index:8; padding:8px 12px; border-right:2px solid #94a3b8; display:flex; flex-direction:column; justify-content:center; gap:3px; background:var(--bg-primary,#fff); }
+    .rb-route-name { font-size:12px; font-weight:700; color:var(--text-primary,#0f172a); }
+    .rb-route-meta { font-size:11px; color:var(--text-secondary,#64748b); display:flex; gap:8px; flex-wrap:wrap; }
+    .rb-hours { font-weight:700; color:#1d4ed8; }
+    .rb-hours.over-window { color:#dc2626; }
+
+    .rb-lane { position:relative; height:128px; }
+    .rb-lane-ticks { position:absolute; inset:0; pointer-events:none; }
+    .rb-lane-tick { position:absolute; top:0; bottom:0; border-left:1px dashed rgba(148,163,184,.38); }
+    .rb-empty { position:absolute; left:14px; top:50%; transform:translateY(-50%); font-size:11px; color:#94a3b8; font-style:italic; pointer-events:none; }
+
+    .rb-card { position:relative; z-index:1; display:flex; flex-direction:column; justify-content:space-between; gap:5px; padding:8px 10px; border-radius:8px; border:1px solid #cbd5e1; border-left:4px solid #3b82f6; background:#fff; color:#0f172a; user-select:none; box-shadow:0 1px 3px rgba(15,23,42,.07); transition:transform .12s ease, box-shadow .12s ease; box-sizing:border-box; }
+    .rb-lane .rb-card { position:absolute; top:8px; height:112px; overflow:hidden; }
+    .rb-lane .rb-card:hover, .rb-lane .rb-card:focus-within { min-width:274px; z-index:30; overflow:visible; box-shadow:0 8px 20px rgba(15,23,42,.18); }
+    .rb-unassigned-list .rb-card { width:100%; min-height:94px; }
+    .rb-card[draggable="true"] { cursor:grab; }
+    .rb-card:hover { box-shadow:0 4px 10px rgba(37,99,235,.14); transform:translateY(-1px); }
+    .rb-card.dragging { opacity:.45; cursor:grabbing; }
+    .rb-card.arrived-card { background:#f0fdf9; border-color:#99f6e4; border-left-color:#0f766e; }
+    .rb-card.next-tide-card { background:#eff6ff; border-color:#bfdbfe; border-left-color:#1d4ed8; }
+    .rb-card.barge-card { border-left-color:#16a34a; }
+    .rb-card.mbc-card { border-left-color:#ea580c; }
+    .rb-card.next-tide-card.barge-card { border-left-color:#2563eb; }
+    .rb-card.next-tide-card.mbc-card { border-left-color:#1d4ed8; }
+    .rb-card.overdue-card { background:#fef2f2; border-color:#fca5a5; border-left-color:#dc2626; }
+    .rb-card.no-norm-card { border-style:dashed; border-color:#f59e0b; }
+
+    .rb-status-badge { font-size:9px; font-weight:700; padding:1px 5px; border-radius:3px; flex-shrink:0; letter-spacing:.3px; }
+    .rb-status-badge.atport { background:#ccfbf1; color:#0f766e; border:1px solid #5eead4; }
+    .rb-status-badge.nexttide { background:#dbeafe; color:#1d4ed8; border:1px solid #93c5fd; }
+    .rb-status-badge.morning { background:#fef3c7; color:#b45309; border:1px solid #f59e0b; }
+    .rb-status-badge.ongoing { background:#dcfce7; color:#15803d; border:1px solid #4ade80; }
+    .rb-card.auto-morning-card { border-style:dashed; border-color:#f59e0b; background:#fffbeb; }
+    .rb-bal-tag { font-size:9px; font-weight:600; padding:1px 4px; border-radius:3px; background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; flex-shrink:0; white-space:nowrap; }
+    .rb-morning-strip { display:none; margin-bottom:10px; border:1px solid #fcd34d; border-radius:8px; background:#fffbeb; padding:8px 12px; }
+    .rb-morning-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px; flex-wrap:wrap; }
+    .rb-morning-title { font-size:12px; font-weight:700; color:#92400e; display:flex; align-items:center; gap:6px; }
+    .rb-morning-sub { font-size:11px; color:#78350f; }
+    .rb-morning-list { display:flex; flex-wrap:wrap; gap:8px; }
+    .rb-morning-item { display:flex; align-items:center; gap:7px; flex-wrap:wrap; background:#fff; border:1px solid #fde68a; border-left:3px solid #f59e0b; border-radius:6px; padding:5px 9px; font-size:11px; color:#1e293b; }
+    .rb-unassigned-sub { font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.4px; padding:5px 8px; border-radius:5px; display:flex; align-items:center; justify-content:space-between; margin-top:2px; }
+    .rb-unassigned-sub.atport { background:#ccfbf1; color:#0f766e; }
+    .rb-unassigned-sub.nexttide { background:#dbeafe; color:#1e40af; margin-top:6px; }
+    .rb-wait-gap { position:absolute; top:8px; z-index:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; height:112px; padding:4px; border-radius:8px; border:1px dashed #3b82f6; background:repeating-linear-gradient(-45deg,#eff6ff,#eff6ff 5px,#dbeafe 5px,#dbeafe 10px); color:#1e3a8a; font-size:10px; text-align:center; user-select:none; overflow:hidden; box-sizing:border-box; }
+    .rb-shift-gap:hover, .rb-wait-gap:hover { min-width:112px; z-index:25; overflow:visible; }
+
+    .rb-top { display:flex; align-items:center; gap:5px; font-size:11px; flex-wrap:nowrap; min-width:0; }
+    .rb-fifo { background:#0f172a; color:#fff; font-size:10px; font-weight:700; padding:1px 5px; border-radius:4px; flex-shrink:0; }
+    .rb-kind { font-size:9px; font-weight:700; padding:1px 5px; border-radius:3px; color:#fff; flex-shrink:0; letter-spacing:.3px; }
+    .rb-kind.mbc { background:#ea580c; }
+    .rb-kind.barge { background:#16a34a; }
+    .rb-kind.jgd { background:#7c3aed; }
+    .rb-vname { font-weight:700; font-size:12px; color:#0f172a; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:1; min-width:0; }
+    .rb-flag { font-size:9px; font-weight:700; padding:1px 4px; border-radius:3px; background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; flex-shrink:0; }
+
+    .rb-mid { font-size:11px; color:#334155; display:flex; align-items:center; gap:6px; flex-wrap:nowrap; min-width:0; }
+    .rb-cargo-txt { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:1; min-width:0; font-size:11px; color:#475569; }
+    .rb-qty-box { display:inline-flex; align-items:center; gap:2px; background:#fff; border:1px solid #cbd5e1; border-radius:4px; padding:1px 5px; flex-shrink:0; }
+    .rb-qty-in { width:56px; border:none; background:transparent; font-size:11px; font-weight:700; color:#0f172a; text-align:right; padding:1px 2px; outline:none; }
+    .rb-qty-in:focus { background:#fff; }
+    .rb-qty-unit { font-size:10px; color:#475569; font-weight:600; }
+    .rb-split-tag { font-size:9px; font-weight:700; padding:1px 5px; border-radius:3px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; flex-shrink:0; }
+    .rb-unassign-btn { margin-left:auto; border:none; background:transparent; color:#dc2626; font-weight:700; font-size:14px; line-height:1; cursor:pointer; padding:0 2px; flex-shrink:0; }
+    .rb-unassign-btn:hover { color:#991b1b; }
+    .rb-bot { display:flex; align-items:center; justify-content:space-between; gap:5px; font-size:10px; color:#475569; flex-wrap:nowrap; min-width:0; }
+    .rb-bot-left { display:flex; align-items:center; gap:4px; min-width:0; flex:1; overflow:hidden; }
+    .rb-bot-right { display:flex; align-items:center; gap:4px; flex-shrink:0; }
+    .rb-time { font-weight:700; color:#1e3a8a; background:#eff6ff; border:1px solid #bfdbfe; border-radius:4px; padding:2px 6px; font-size:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .rb-berth-tag { font-weight:700; color:#0369a1; background:#e0f2fe; border:1px solid #bae6fd; padding:1px 5px; border-radius:4px; white-space:nowrap; }
+    .rb-sel { font-size:10px; font-weight:600; padding:2px 4px; border:1px solid #cbd5e1; border-radius:4px; background:#fff; color:#0f172a; max-width:96px; }
+</style>
+{% endmacro %}
+
+{% macro route_board(share_data, mode, save_url, data_url='', is_admin=false) %}
+<div class="rb-topbar">
+    <div class="rb-summary">
+        <span class="rb-pill"><b id="rbTopArrivedCount">{{ share_data.counts.at_port }}</b> arrived at port (FIFO)</span>
+        <span class="rb-pill"><b id="rbTopNextTideCount">{{ share_data.next_tide|length }}</b> next tide / inbound (FIFO)</span>
+        {% if share_data.counts.overdue %}<span class="rb-pill warn"><b>{{ share_data.counts.overdue }}</b> overdue</span>{% endif %}
+        <span class="rb-pill tide" id="rbWindowPill">Plan: <b>10:00 AM &ndash; 6:00 AM</b></span>
+        <span class="rb-pill frozen-pill" id="rbFrozenPill"></span>
+        <span class="rb-pill tide" id="rbTidePill">Loading port tide...</span>
+        <span class="rb-pill" id="rbAsOfPill">as of {{ share_data.now }} IST</span>
+    </div>
+    <div class="rb-actions">
+        <span class="rb-toast" id="rbSaveToast">Saved</span>
+        {% if mode == 'customer' %}
+        <div class="rb-delay-palette" id="rbDelayPalette" title="Drag RMHS Shutdown or Port Shutdown onto any Route timeline">
+            <div class="rb-delay-chip rmhs" draggable="true" data-delay-type="RMHS" ondragstart="rbDelayTemplateDragStart(event)" ondragend="rbDragEnd(event)">
+                <span>&#8942;&#8942; RMHS Shutdown</span>
+                <input type="number" class="rb-delay-chip-in rb-delay-in" step="0.5" min="0.5" max="240" value="1"
+                       title="Hours" onclick="event.stopPropagation()" onmousedown="event.stopPropagation()"
+                       onfocus="const c=this.closest('.rb-delay-chip');if(c)c.draggable=false;"
+                       onblur="const c=this.closest('.rb-delay-chip');if(c)c.draggable=true;">
+                <span>h</span>
+            </div>
+            <div class="rb-delay-chip port" draggable="true" data-delay-type="PORT" ondragstart="rbDelayTemplateDragStart(event)" ondragend="rbDragEnd(event)">
+                <span>&#8942;&#8942; Port Shutdown</span>
+                <input type="number" class="rb-delay-chip-in rb-delay-in" step="0.5" min="0.5" max="240" value="1"
+                       title="Hours" onclick="event.stopPropagation()" onmousedown="event.stopPropagation()"
+                       onfocus="const c=this.closest('.rb-delay-chip');if(c)c.draggable=false;"
+                       onblur="const c=this.closest('.rb-delay-chip');if(c)c.draggable=true;">
+                <span>h</span>
+            </div>
+        </div>
+        <button type="button" class="rb-btn-freeze" id="rbFreezeBtn" onclick="rbToggleFreeze()">&#128274; Freeze Plan</button>
+        <button type="button" class="rb-btn-refresh" id="rbRefreshBtn" onclick="rbRefreshPlanManual()">&#8635; Refresh Plan</button>
+        {% endif %}
+        {% if mode in ('staff', 'view') %}
+        <button type="button" class="rb-btn-refresh" id="rbRefreshBtn" onclick="rbRefreshPlanManual()">&#8635; Refresh Plan</button>
+        {% if is_admin %}<button type="button" class="btn-share" onclick="document.getElementById('share').showModal()">Customer access</button>{% endif %}
+        {% endif %}
+    </div>
+</div>
+
+<p class="rb-hint">
+    {% if mode == 'customer' %}
+    Unified <b>6:00 AM &ndash; 6:00 AM</b> board: <b>6:00 AM &ndash; 10:00 AM</b> automatically shows discharging vessels commenced in that slot (live MV Barge balance); <b>10:00 AM &ndash; 6:00 AM</b> is manual planning until frozen.
+    {% else %}
+    View-only mode: Unified <b>6:00 AM &ndash; 6:00 AM</b> schedule (<b>6&ndash;10 AM</b> auto-discharging + <b>10 AM&ndash;6 AM</b> Route schedule from <b>/rp03/share/</b>).
+    {% endif %}
+</p>
+
+<div id="rbMorningStrip" class="rb-morning-strip"></div>
+
+<section class="rb-section">
+    <div class="rb-sec-head arrived">
+        <h3>Unified Route Planning Board (6:00 AM &ndash; 6:00 AM) <span class="rb-sec-badge" id="rbMainCount">0</span></h3>
+        <span class="rb-sec-sub">6:00&ndash;10:00 AM Auto Commenced &middot; 10:00 AM At Port &middot; Next Tide &ge; ETA + High Tide</span>
+    </div>
+    <div id="rbMainMatrix"></div>
+</section>
+
+<script>
+const RB_MODE = {{ mode|tojson }};
+const RB_CAN_DRAG = (RB_MODE === 'customer');
+const RB_SAVE_URL = {{ save_url|tojson }};
+const RB_DATA_URL = {{ data_url|tojson }};
+
+let rbState = {{ share_data|tojson }};
+let rbDragItem = null;
+
+function rbEsc(v) {
+    return String(v == null ? '' : v)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function rbToast(msg, isErr) {
+    const el = document.getElementById('rbSaveToast');
+    if (!el) return;
+    el.textContent = msg;
+    el.style.display = 'inline-block';
+    el.style.background = isErr ? '#fee2e2' : '#dcfce7';
+    el.style.color = isErr ? '#991b1b' : '#166534';
+    el.style.borderColor = isErr ? '#fca5a5' : '#86efac';
+    clearTimeout(window._rbToastT);
+    window._rbToastT = setTimeout(() => { el.style.display = 'none'; }, isErr ? 5000 : 2200);
+}
+
+function rbBuildSection(containerId, countId, trips) {
+    const sectionKey = 'arrived';
+    const container = document.getElementById(containerId);
+    const distinctCount = new Set(trips.map(t => `${t.kind}:${t.id}`)).size;
+    document.getElementById(countId).textContent = distinctCount;
+    const arrCount = new Set(trips.filter(t => !t.is_next_tide).map(t => `${t.kind}:${t.id}`)).size;
+    const nextCount = new Set(trips.filter(t => t.is_next_tide).map(t => `${t.kind}:${t.id}`)).size;
+    const topArrEl = document.getElementById('rbTopArrivedCount');
+    if (topArrEl) topArrEl.textContent = arrCount;
+    const topNextEl = document.getElementById('rbTopNextTideCount');
+    if (topNextEl) topNextEl.textContent = nextCount;
+
+    const routes = rbState.routes || [];
+    const byRoute = { '': [] };
+    const delaysByRoute = {};
+    for (const r of routes) {
+        const rid = String(r.id);
+        byRoute[rid] = [];
+        delaysByRoute[rid] = [];
+    }
+
+    for (const t of trips) {
+        const key = t.route_id ? String(t.route_id) : '';
+        if (!byRoute[key]) byRoute[key] = [];
+        byRoute[key].push(t);
+    }
+
+    // Sort assigned route items: Auto Morning (6-10 AM) first, then At Port (FIFO), then Next Tide (ETA+Tide, FIFO)
+    for (const key of Object.keys(byRoute)) {
+        if (key === '') continue;
+        byRoute[key].sort((a, b) => {
+            const am = a.is_auto_morning ? 0 : 1;
+            const bm = b.is_auto_morning ? 0 : 1;
+            if (am !== bm) return am - bm;
+            if (am === 0 && bm === 0) {
+                const ma0 = a.morning_start_h != null ? Number(a.morning_start_h) : 0;
+                const mb0 = b.morning_start_h != null ? Number(b.morning_start_h) : 0;
+                if (ma0 !== mb0) return ma0 - mb0;
+            }
+            const na = a.is_next_tide ? 1 : 0;
+            const nb = b.is_next_tide ? 1 : 0;
+            if (na !== nb) return na - nb;
+            const ma = a.min_start_h != null ? Number(a.min_start_h) : 999;
+            const mb = b.min_start_h != null ? Number(b.min_start_h) : 999;
+            if (ma !== mb) return ma - mb;
+            return (a.fifo_rank || 0) - (b.fifo_rank || 0);
+        });
+    }
+
+    for (const d of (rbState.delays || [])) {
+        const rid = String(d.route_id);
+        if (!delaysByRoute[rid]) delaysByRoute[rid] = [];
+        delaysByRoute[rid].push(d);
+    }
+
+    function getShiftGapMins(prevKind, nextKind) {
+        const gaps = rbState.shifting_gaps || { 'MBC|MBC': 90, 'MBC|BARGE': 60, 'BARGE|MBC': 60, 'BARGE|BARGE': 45 };
+        const a = String(prevKind || '').toUpperCase();
+        const b = String(nextKind || '').toUpperCase();
+        const mins = gaps[`${a}|${b}`] ?? gaps[`${b}|${a}`] ?? 0;
+        return Number(mins) || 0;
+    }
+
+    function fmtMinsLabel(mins) {
+        const h = Math.floor(mins / 60);
+        const m = mins % 60;
+        return `${h ? h + 'h ' : ''}${m ? m + 'm' : (!h ? '0m' : '')}`.trim();
+    }
+
+    const isFrozen = Boolean(rbState.freeze_state && rbState.freeze_state.is_frozen);
+    const canModify = RB_CAN_DRAG && !isFrozen;
+    const planWin = rbState.plan_window || { morning_start_hour: 6, start_hour: 10, end_hour: 30 };
+    const axisStartH = Number(planWin.morning_start_hour ?? 6);
+    const winStartH = Number(planWin.start_hour ?? 10);
+    const planOffsetH = Math.max(0, winStartH - axisStartH);
+    const winEndH = Math.max(30, Number(planWin.end_hour ?? 30));
+    const windowHours = Math.max(24, winEndH - axisStartH);
+
+    function fmtClock(offsetH, compact) {
+        const totalMins = Math.round((axisStartH + offsetH) * 60);
+        const dayPlus = Math.floor(totalMins / 1440);
+        const inDay = ((totalMins % 1440) + 1440) % 1440;
+        const hh24 = Math.floor(inDay / 60);
+        const mm = inDay % 60;
+        const ampm = hh24 >= 12 ? 'PM' : 'AM';
+        const hh12 = (hh24 % 12) || 12;
+        const timeStr = compact && mm === 0
+            ? `${hh12} ${ampm}`
+            : `${hh12}:${String(mm).padStart(2, '0')} ${ampm}`;
+        return (compact || dayPlus <= 1) ? timeStr : `${timeStr} (+${dayPlus}d)`;
+    }
+
+    // Link split allocations of the same vessel sequentially across routes (by alloc_id)
+    const splitsByTrip = {};
+    for (const key of Object.keys(byRoute)) {
+        if (key === '') continue;
+        for (const t of byRoute[key]) {
+            const tk = `${t.kind}:${t.id}`;
+            if (!splitsByTrip[tk]) splitsByTrip[tk] = [];
+            splitsByTrip[tk].push(t);
+        }
+    }
+    const prevAllocMap = {};
+    for (const list of Object.values(splitsByTrip)) {
+        if (list.length < 2) continue;
+        list.sort((a, b) => ((a.alloc_id || 0) - (b.alloc_id || 0)) || ((a.route_id || 0) - (b.route_id || 0)));
+        for (let k = 1; k < list.length; k++) {
+            const prev = list[k - 1];
+            const cur = list[k];
+            prevAllocMap[`${cur.kind}:${cur.id}:${cur.route_id}`] = {
+                prevKey: `${prev.kind}:${prev.id}:${prev.route_id}`,
+                prevRoute: prev.route || `Route ${prev.route_id}`,
+            };
+        }
+    }
+
+    const splitEndH = {};
+    const waitMeta = {};
+    const routeEnds = {};
+    const routeWorkH = {};
+    for (let pass = 0; pass < 6; pass++) {
+        let changed = false;
+        for (const key of Object.keys(byRoute)) {
+            if (key === '') continue;
+            const routeTrips = byRoute[key];
+            const rDelays = delaysByRoute[key] || [];
+            const hasAutoMorning = routeTrips.some(x => x.is_auto_morning);
+            let curH = 0;
+            let firstActiveH = null;
+            if (!hasAutoMorning && (rDelays.length || routeTrips.length)) {
+                curH = planOffsetH;
+            }
+            for (const d of rDelays) {
+                if (d.after_slot === 0) {
+                    if (!hasAutoMorning && curH < planOffsetH) curH = planOffsetH;
+                    if (firstActiveH == null) firstActiveH = curH;
+                    curH += Number(d.duration_h || 0);
+                }
+            }
+            for (let i = 0; i < routeTrips.length; i++) {
+                const t = routeTrips[i];
+                if (t.is_auto_morning) {
+                    const mMin = t.morning_start_h != null ? Number(t.morning_start_h) : 0;
+                    if (curH < mMin - 1e-6) curH = mMin;
+                    delete waitMeta[`${key}:${i}`];
+                } else {
+                    if (curH < planOffsetH) curH = planOffsetH;
+                    const tideMin = planOffsetH + ((t.is_next_tide && t.min_start_h != null) ? Number(t.min_start_h) : 0);
+                    const prevRef = prevAllocMap[`${t.kind}:${t.id}:${key}`];
+                    const splitMin = (prevRef && splitEndH[prevRef.prevKey] != null) ? splitEndH[prevRef.prevKey] : 0;
+                    const reqMin = Math.max(planOffsetH, tideMin, splitMin);
+                    if (curH < reqMin - 1e-6) {
+                        const useSplit = splitMin > tideMin && prevRef;
+                        waitMeta[`${key}:${i}`] = {
+                            targetH: reqMin,
+                            kind: useSplit ? 'split' : 'tide',
+                            title: useSplit ? `Continues after ${prevRef.prevRoute}` : (t.tide_note || 'Waiting for ETA + High Tide'),
+                            label: useSplit ? `After ${prevRef.prevRoute}` : 'ETA + Tide',
+                        };
+                        if (firstActiveH == null) firstActiveH = curH;
+                        curH = reqMin;
+                    } else {
+                        delete waitMeta[`${key}:${i}`];
+                    }
+                }
+                if (firstActiveH == null) firstActiveH = curH;
+                const durH = t.time_required_h != null ? Number(t.time_required_h) : 4;
+                curH += durH;
+                const sk = `${t.kind}:${t.id}:${key}`;
+                if (splitEndH[sk] == null || Math.abs(splitEndH[sk] - curH) > 1e-4) {
+                    splitEndH[sk] = curH;
+                    changed = true;
+                }
+                if (i + 1 < routeTrips.length) {
+                    curH += getShiftGapMins(t.kind, routeTrips[i + 1].kind) / 60;
+                    for (const d of rDelays) {
+                        if (d.after_slot === i + 1) curH += Number(d.duration_h || 0);
+                    }
+                }
+            }
+            for (const d of rDelays) {
+                if (d.after_slot == null || d.after_slot >= routeTrips.length) {
+                    if (curH < planOffsetH) curH = planOffsetH;
+                    if (firstActiveH == null) firstActiveH = curH;
+                    curH += Number(d.duration_h || 0);
+                }
+            }
+            routeEnds[key] = Math.round(curH * 10) / 10;
+            routeWorkH[key] = firstActiveH != null ? Math.round(Math.max(0, curH - firstActiveH) * 10) / 10 : 0;
+        }
+        if (!changed) break;
+    }
+
+    let maxHours = windowHours;
+    for (const key of Object.keys(routeEnds)) {
+        if (routeEnds[key] > maxHours) maxHours = Math.ceil(routeEnds[key] / 2) * 2;
+    }
+
+    const availLaneW = Math.max(((container && container.clientWidth ? container.clientWidth : 1200) - 460), 760);
+    const PX_PER_HR = Math.max(40, availLaneW / windowHours);
+    const axisPx = Math.round(maxHours * PX_PER_HR);
+    const morningZonePx = (planOffsetH * PX_PER_HR).toFixed(1);
+    const step = maxHours <= 14 ? 1 : (maxHours <= 28 ? 2 : 4);
+    let ticksHtml = planOffsetH > 0
+        ? `<div class="rb-axis-morning-zone" style="width:${morningZonePx}px"><span class="rb-axis-morning-tag">6&ndash;10 AM AUTO</span></div>`
+        : '';
+    let laneTicksHtml = planOffsetH > 0
+        ? `<div class="rb-morning-zone" style="width:${morningZonePx}px"></div>`
+        : '';
+    for (let h = 0; h <= maxHours; h += step) {
+        const leftPx = (h * PX_PER_HR).toFixed(1);
+        const cls = h === maxHours ? 'rb-tick end-tick' : (Math.abs(h - planOffsetH) < 1e-6 ? 'rb-tick plan-start-tick' : 'rb-tick');
+        ticksHtml += `<div class="${cls}" style="left:${leftPx}px">${fmtClock(h, true)}</div>`;
+        if (h > 0 && h < maxHours) laneTicksHtml += `<div class="rb-lane-tick" style="left:${leftPx}px"></div>`;
+    }
+
+    const unassignedItems = byRoute[''] || [];
+    const unassignedArrived = unassignedItems.filter(t => !t.is_next_tide);
+    const unassignedNext = unassignedItems.filter(t => t.is_next_tide);
+
+    function renderCard(t, isUnassigned, cursorRef, maxHours) {
+        const reqH = t.time_required_h != null ? Number(t.time_required_h) : null;
+        const durH = reqH != null ? reqH : 4;
+        const exactStart = cursorRef.h;
+        const startH = Math.round(exactStart * 10) / 10;
+        const endH = Math.round((exactStart + (reqH || 0)) * 10) / 10;
+        cursorRef.h = exactStart + durH;
+        const posStyle = isUnassigned ? '' : `style="left:${(exactStart * PX_PER_HR).toFixed(1)}px;width:${Math.max(durH * PX_PER_HR - 3, 56).toFixed(1)}px;"`;
+
+        const canDragCard = canModify;
+        const cardCls = [
+            'rb-card',
+            `${t.kind.toLowerCase()}-card`,
+            t.is_next_tide ? 'next-tide-card' : 'arrived-card',
+            t.is_auto_morning ? 'auto-morning-card' : '',
+            t.overdue ? 'overdue-card' : '',
+            (!isUnassigned && reqH == null) ? 'no-norm-card' : '',
+        ].filter(Boolean).join(' ');
+
+        const availTxt = t.effective_eta_str ? `ETA+Tide ${t.effective_eta_str}` : 'ETA pending';
+        const timeTxt = reqH != null
+            ? (isUnassigned
+                ? (t.is_next_tide ? `${reqH}h · ${availTxt}` : `${reqH}h @ ${t.tph} TPH`)
+                : `${fmtClock(startH)}&ndash;${fmtClock(endH)} (${reqH}h)`)
+            : (isUnassigned ? (t.is_next_tide ? availTxt : 'Drag to Route for TPH') : 'No BRN01 TPH norm');
+
+        const ongoingBadge = (t.is_ongoing && !t.is_auto_morning && !t.morning_commenced)
+            ? `<span class="rb-status-badge ongoing" title="Ongoing discharge commenced ${rbEsc(t.commenced_at || t.commenced_clock || '')} (preserved on Refresh Plan)">ONGOING</span>`
+            : '';
+        const morningBadge = t.is_auto_morning
+            ? `<span class="rb-status-badge morning" title="Discharge commenced ${rbEsc(t.commenced_clock || '')} (auto-shown 6 AM - 10 AM without manual plan)">AUTO ${rbEsc(t.commenced_clock || '6-10 AM')}</span>`
+            : (t.morning_commenced ? `<span class="rb-status-badge morning" title="Discharge commenced ${rbEsc(t.commenced_clock || '')}">STARTED ${rbEsc(t.commenced_clock || '')}</span>` : '');
+        const statusBadge = t.is_auto_morning
+            ? morningBadge
+            : (t.is_next_tide
+                ? `<span class="rb-status-badge nexttide" title="${rbEsc(t.tide_note || availTxt)}">NEXT TIDE</span>`
+                : `<span class="rb-status-badge atport">AT PORT</span>${morningBadge}${ongoingBadge}`);
+
+        const whenTxt = t.arrived_at
+            ? `Arrived ${rbEsc(t.arrived_at)}`
+            : (t.eta ? `ETA ${rbEsc(t.eta)} (${rbEsc(t.tide_note || '')})` : 'ETA pending');
+
+        let controlHtml = '';
+        if (RB_MODE === 'customer' && !isUnassigned && t.route_id) {
+            const elig = t.eligible_berths || [];
+            const bOpts = ['<option value="">Berth —</option>'].concat(
+                elig.map(b =>
+                    `<option value="${b.id}" ${t.berth_id === b.id ? 'selected' : ''}>${rbEsc(b.berth_name)} (${b.tph})</option>`
+                )
+            ).join('');
+            controlHtml = `<select class="rb-sel" ${canModify ? '' : 'disabled'} title="Eligible Berths for ${rbEsc(t.route || 'this Route')}" onclick="event.stopPropagation()" onmousedown="event.stopPropagation()" onchange="rbUpdateAllocationBerth('${rbEsc(t.kind)}', ${t.id}, ${t.route_id}, this.value)">${bOpts}</select>`;
+        }
+
+        let qtyHtml = '';
+        if (t.total_qty > 0) {
+            if (canDragCard) {
+                const routeArg = t.route_id ? String(t.route_id) : '';
+                const onChangeAttr = isUnassigned
+                    ? ''
+                    : `onchange="rbUpdateQty('${rbEsc(t.kind)}', ${t.id}, ${routeArg}, this.value)"`;
+                const onKeyAttr = isUnassigned
+                    ? ''
+                    : `onkeydown="if(event.key==='Enter'){this.blur();}"`;
+                qtyHtml = `<span class="rb-qty-box" title="${isUnassigned ? 'Enter qty to drag onto a route (remaining stays in Unassigned)' : 'Edit qty on this route (excess returns to Unassigned)'}" onclick="event.stopPropagation()" onmousedown="event.stopPropagation()">
+                    <input type="number" class="rb-qty-in" step="any" min="0" max="${t.total_qty}" value="${t.qty}"
+                           onfocus="const c=this.closest('.rb-card');if(c)c.draggable=false;"
+                           onblur="const c=this.closest('.rb-card');if(c)c.draggable=true;"
+                           ${onChangeAttr} ${onKeyAttr}>
+                    <span class="rb-qty-unit">${rbEsc(t.uom)}</span>
+                </span>`;
+            } else {
+                qtyHtml = `<span><b>${Number(t.qty).toLocaleString()}</b> ${rbEsc(t.uom)}</span>`;
+            }
+            if (t.discharged_qty > 0) {
+                const lastTxt = t.last_discharge_qty != null ? ` | Last disch: ${Number(t.last_discharge_qty).toLocaleString()} ${t.uom}${t.last_discharge_at ? ' @ ' + t.last_discharge_at : ''}` : '';
+                qtyHtml += `<span class="rb-bal-tag" title="MV Barge Balance: BL ${Number(t.bl_qty).toLocaleString()} - Discharged ${Number(t.discharged_qty).toLocaleString()} = ${Number(t.total_qty).toLocaleString()} ${rbEsc(t.uom)}${rbEsc(lastTxt)}">Bal ${Number(t.bl_qty).toLocaleString()}&minus;${Number(t.discharged_qty).toLocaleString()}</span>`;
+            }
+            if (t.is_split) {
+                qtyHtml += `<span class="rb-split-tag" title="Total vessel qty ${Number(t.total_qty).toLocaleString()} ${rbEsc(t.uom)}">of ${Number(t.total_qty).toLocaleString()}</span>`;
+            }
+        }
+
+        const unassignBtn = (!isUnassigned && canModify && !t.is_auto_morning)
+            ? `<button type="button" class="rb-unassign-btn" title="Return ${Number(t.qty).toLocaleString()} ${rbEsc(t.uom)} to Unassigned" onclick="event.stopPropagation(); rbUnassign('${rbEsc(t.kind)}', ${t.id}, ${t.route_id})">&times;</button>`
+            : '';
+
+        const cargoViaTxt = `${t.cargo ? rbEsc(t.cargo) : ''}${t.via ? ` · ex ${rbEsc(t.via)}` : ''}`;
+        return `
+            <div class="${cardCls}"
+                 ${posStyle}
+                 ${canDragCard ? 'draggable="true" ondragstart="rbDragStart(event)" ondragend="rbDragEnd(event)"' : ''}
+                 data-section="${sectionKey}"
+                 data-kind="${rbEsc(t.kind)}"
+                 data-id="${t.id}"
+                 data-is-next-tide="${t.is_next_tide ? '1' : '0'}"
+                 data-can-plan="${t.can_plan_today ? '1' : '0'}"
+                 data-from-route-id="${t.route_id || ''}"
+                 data-allowed-routes="${rbEsc(Object.keys(t.tph_by_route || {}).join(','))}">
+                <div class="rb-top">
+                    <span class="rb-fifo">#${t.fifo_rank}</span>
+                    <span class="rb-kind ${t.kind.toLowerCase()}">${rbEsc(t.kind)}</span>
+                    ${statusBadge}
+                    <span class="rb-vname" title="${rbEsc(t.name)}">${rbEsc(t.name)}</span>
+                    ${unassignBtn}
+                </div>
+                <div class="rb-mid">
+                    ${qtyHtml}
+                    <span class="rb-cargo-txt" title="${cargoViaTxt}">${cargoViaTxt}</span>
+                </div>
+                <div class="rb-bot">
+                    <div class="rb-bot-left">
+                        <span class="rb-time" title="${whenTxt}">${timeTxt}</span>
+                        ${RB_MODE !== 'customer' && t.berth ? `<span class="rb-berth-tag">${rbEsc(t.berth)}</span>` : ''}
+                    </div>
+                    ${controlHtml ? `<div class="rb-bot-right">${controlHtml}</div>` : ''}
+                </div>
+            </div>
+        `;
+    }
+
+    function renderDelayCard(d, cursorRef, maxHours) {
+        const durH = Number(d.duration_h || 0);
+        const exactStart = cursorRef.h;
+        const startH = Math.round(exactStart * 10) / 10;
+        const endH = Math.round((exactStart + durH) * 10) / 10;
+        cursorRef.h = exactStart + durH;
+        const posStyle = `style="left:${(exactStart * PX_PER_HR).toFixed(1)}px;width:${Math.max(durH * PX_PER_HR - 3, 56).toFixed(1)}px;"`;
+
+        const isRmhs = d.delay_type === 'RMHS';
+        const label = isRmhs ? 'RMHS SHUTDOWN' : 'PORT SHUTDOWN';
+
+        const durHtml = canModify
+            ? `<span class="rb-qty-box" onclick="event.stopPropagation()" onmousedown="event.stopPropagation()">
+                   <input type="number" class="rb-qty-in rb-delay-in" step="0.5" min="0" max="240" value="${durH}"
+                          onfocus="const c=this.closest('.rb-card');if(c)c.draggable=false;"
+                          onblur="const c=this.closest('.rb-card');if(c)c.draggable=true;"
+                          onchange="rbUpdateDelayHours(${d.id}, this.value)"
+                          onkeydown="if(event.key==='Enter'){this.blur();}">
+                   <span class="rb-qty-unit">h</span>
+               </span>`
+            : `<span><b>${durH}h</b></span>`;
+
+        const noteHtml = canModify
+            ? `<input type="text" class="rb-note-in rb-delay-in" maxlength="120" placeholder="Remark (optional)" value="${rbEsc(d.note || '')}"
+                      onclick="event.stopPropagation()" onmousedown="event.stopPropagation()"
+                      onfocus="const c=this.closest('.rb-card');if(c)c.draggable=false;"
+                      onblur="const c=this.closest('.rb-card');if(c)c.draggable=true;"
+                      onchange="rbUpdateDelayNote(${d.id}, this.value)"
+                      onkeydown="if(event.key==='Enter'){this.blur();}">`
+            : (d.note ? `<span class="rb-cargo-txt">${rbEsc(d.note)}</span>` : '');
+
+        const delBtn = canModify
+            ? `<button type="button" class="rb-unassign-btn" title="Remove shutdown" onclick="event.stopPropagation(); rbDeleteDelay(${d.id})">&times;</button>`
+            : '';
+
+        return `
+            <div class="rb-card ${isRmhs ? 'delay-rmhs' : 'delay-port'}"
+                 ${posStyle}
+                 ${canModify ? 'draggable="true" ondragstart="rbDelayCardDragStart(event)" ondragend="rbDragEnd(event)"' : ''}
+                 data-delay-id="${d.id}"
+                 data-after-slot="${d.after_slot != null ? d.after_slot : ''}"
+                 data-section="${sectionKey}"
+                 data-from-route-id="${d.route_id}">
+                <div class="rb-top">
+                    <span class="rb-kind ${isRmhs ? 'rmhs' : 'port'}">${label}</span>
+                    <span class="rb-vname">${isRmhs ? 'RMHS Shutdown' : 'Port Shutdown'}</span>
+                    ${delBtn}
+                </div>
+                <div class="rb-mid">
+                    ${durHtml}
+                    ${noteHtml}
+                </div>
+                <div class="rb-bot">
+                    <div class="rb-bot-left">
+                        <span class="rb-time">${fmtClock(startH)}&ndash;${fmtClock(endH)} (${durH}h)</span>
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
+    const unassignedCursor = { h: 0 };
+    const unassignedArrHtml = unassignedArrived.map(t => renderCard(t, true, unassignedCursor, maxHours)).join('');
+    const unassignedNextHtml = unassignedNext.map(t => renderCard(t, true, unassignedCursor, maxHours)).join('');
+    const unassignedHtml = `
+        <div class="rb-unassigned-sub atport"><span>At Port (Ready 10 AM)</span><span>${unassignedArrived.length}</span></div>
+        ${unassignedArrHtml || '<span class="rb-empty">All arrived vessels assigned</span>'}
+        <div class="rb-unassigned-sub nexttide"><span>Next Tide (ETA + Tide)</span><span>${unassignedNext.length}</span></div>
+        ${unassignedNextHtml || '<span class="rb-empty">No next tide vessels waiting</span>'}
+    `;
+
+    let routesHtml = `
+        <div class="rb-axis-row" style="width:${175 + axisPx}px;">
+            <div class="rb-axis-y"><span>Route (Y)</span><span>Total Time</span></div>
+            <div class="rb-axis-x" style="width:${axisPx}px;">
+                ${ticksHtml}
+            </div>
+        </div>
+    `;
+
+    function renderShiftGap(prevTrip, nextTrip, cursorRef, maxHours) {
+        const mins = getShiftGapMins(prevTrip.kind, nextTrip.kind);
+        if (!mins || mins <= 0) return '';
+        const gapH = mins / 60;
+        const exactStart = cursorRef.h;
+        const startH = Math.round(exactStart * 10) / 10;
+        const endH = Math.round((exactStart + gapH) * 10) / 10;
+        cursorRef.h = exactStart + gapH;
+        const posStyle = `style="left:${(exactStart * PX_PER_HR).toFixed(1)}px;width:${Math.max(gapH * PX_PER_HR - 3, 44).toFixed(1)}px;"`;
+        return `
+            <div class="rb-shift-gap"
+                 ${posStyle}
+                 title="Shifting time gap: ${rbEsc(prevTrip.kind)} &rarr; ${rbEsc(nextTrip.kind)} (${fmtMinsLabel(mins)} from Vessel Shifting Master)">
+                <span class="rb-shift-title">&rlarr; Shifting</span>
+                <span class="rb-shift-dur">${fmtMinsLabel(mins)}</span>
+                <span class="rb-shift-span">${fmtClock(startH)}&ndash;${fmtClock(endH)}</span>
+            </div>
+        `;
+    }
+
+    function renderWaitGap(targetH, titleTxt, shortLabel, cursorRef) {
+        const exactStart = cursorRef.h;
+        const exactDur = targetH - exactStart;
+        if (exactDur <= 1e-4) return '';
+        const startH = Math.round(exactStart * 10) / 10;
+        cursorRef.h = targetH;
+        const mins = Math.round(exactDur * 60);
+        const posStyle = `style="left:${(exactStart * PX_PER_HR).toFixed(1)}px;width:${Math.max(exactDur * PX_PER_HR - 3, 44).toFixed(1)}px;"`;
+        return `
+            <div class="rb-wait-gap" ${posStyle} title="${rbEsc(titleTxt || 'Waiting')}">
+                <span class="rb-shift-title">&#9203; ${rbEsc(shortLabel || 'ETA + Tide')}</span>
+                <span class="rb-shift-dur">${fmtMinsLabel(mins)} wait</span>
+                <span class="rb-shift-span">${fmtClock(startH)}&ndash;${fmtClock(targetH)}</span>
+            </div>
+        `;
+    }
+
+    for (const r of routes) {
+        const rid = String(r.id);
+        const items = byRoute[rid] || [];
+        const delayItems = delaysByRoute[rid] || [];
+        const hasAutoMorning = items.some(x => x.is_auto_morning);
+        const cursorRef = { h: (!hasAutoMorning && (items.length || delayItems.length)) ? planOffsetH : 0 };
+        let cardsHtml = '';
+        for (const d of delayItems) {
+            if (d.after_slot === 0) {
+                if (!hasAutoMorning && cursorRef.h < planOffsetH) cursorRef.h = planOffsetH;
+                cardsHtml += renderDelayCard(d, cursorRef, maxHours);
+            }
+        }
+        for (let i = 0; i < items.length; i++) {
+            const curItem = items[i];
+            if (curItem.is_auto_morning) {
+                const mMin = curItem.morning_start_h != null ? Number(curItem.morning_start_h) : 0;
+                if (cursorRef.h < mMin - 1e-6) cursorRef.h = mMin;
+            } else if (cursorRef.h < planOffsetH) {
+                cursorRef.h = planOffsetH;
+            }
+            const wm = waitMeta[`${rid}:${i}`];
+            if (wm && cursorRef.h < wm.targetH - 1e-4) {
+                cardsHtml += renderWaitGap(wm.targetH, wm.title, wm.label, cursorRef);
+            }
+            cardsHtml += renderCard(curItem, false, cursorRef, maxHours);
+            if (i + 1 < items.length) {
+                cardsHtml += renderShiftGap(curItem, items[i + 1], cursorRef, maxHours);
+                for (const d of delayItems) {
+                    if (d.after_slot === i + 1) cardsHtml += renderDelayCard(d, cursorRef, maxHours);
+                }
+            }
+        }
+        for (const d of delayItems) {
+            if (d.after_slot == null || d.after_slot >= items.length) {
+                if (cursorRef.h < planOffsetH) cursorRef.h = planOffsetH;
+                cardsHtml += renderDelayCard(d, cursorRef, maxHours);
+            }
+        }
+        const totalCount = items.length + delayItems.length;
+        const totH = routeWorkH[rid] || 0;
+        const endH = routeEnds[rid] || 0;
+        const overWin = endH > windowHours;
+        const endTxt = endH > 0 ? ` · ends ${fmtClock(endH, true)}` : '';
+        const totalBadge = `<span class="rb-hours ${overWin ? 'over-window' : ''}" title="${overWin ? 'Exceeds 6:00 AM planning window' : 'Total route time'}">${totH ? totH + 'h' : '0h'}</span> · ${totalCount}${endTxt}`;
+
+        const emptyLeft = (planOffsetH * PX_PER_HR + 14).toFixed(1);
+        routesHtml += `
+            <div class="rb-row"
+                 style="width:${175 + axisPx}px;"
+                 data-section="${sectionKey}"
+                 data-route-id="${rid}"
+                 ${canModify ? 'ondragover="rbDragOver(event)" ondragleave="rbDragLeave(event)" ondrop="rbDrop(event)"' : ''}>
+                <div class="rb-y-cell">
+                    <div class="rb-route-name">${rbEsc(r.route_name)}</div>
+                    <div class="rb-route-meta">${totalBadge}</div>
+                </div>
+                <div class="rb-lane" style="width:${axisPx}px;">
+                    <div class="rb-lane-ticks">${laneTicksHtml}</div>
+                    ${cardsHtml || `<span class="rb-empty" style="left:${emptyLeft}px;">${canModify ? 'Drop MBC / Barge here (10:00 AM+)' : 'None assigned'}</span>`}
+                </div>
+            </div>
+        `;
+    }
+
+    container.innerHTML = `
+        <div class="rb-split">
+            <div class="rb-scroll">
+                <div class="rb-matrix">${routesHtml}</div>
+            </div>
+            <div class="rb-unassigned-col"
+                 data-section="${sectionKey}"
+                 data-route-id=""
+                 ${canModify ? 'ondragover="rbDragOver(event)" ondragleave="rbDragLeave(event)" ondrop="rbDrop(event)"' : ''}>
+                <div class="rb-unassigned-head">
+                    <span>Unassigned (FIFO)</span>
+                    <span>${unassignedItems.length}</span>
+                </div>
+                <div class="rb-unassigned-list">
+                    ${unassignedHtml || '<span class="rb-empty">All vessels assigned</span>'}
+                </div>
+            </div>
+        </div>
+    `;
+}
+
+function rbRenderHeader() {
+    const tideEl = document.getElementById('rbTidePill');
+    if (tideEl) {
+        const pt = rbState.port_tides || {};
+        const entries = pt.entries || [];
+        if (!entries.length) {
+            tideEl.innerHTML = 'Port Tide (TM01): <b>No data</b>';
+        } else {
+            const lbl = pt.is_today ? 'Port Tide' : `Port Tide (${rbEsc(pt.date_label)})`;
+            const itemsTxt = entries.map(e =>
+                `<span class="${e.kind === 'High' ? 'rb-tide-high' : 'rb-tide-low'}">${rbEsc(e.time)} ${rbEsc(e.kind)} (${e.meters}m)</span>`
+            ).join(' &middot; ');
+            tideEl.innerHTML = `${lbl}: ${itemsTxt}`;
+        }
+    }
+    const asOf = document.getElementById('rbAsOfPill');
+    if (asOf && rbState.now) asOf.textContent = `as of ${rbState.now} IST`;
+
+    const fs = rbState.freeze_state || {};
+    const frozen = Boolean(fs.is_frozen);
+    const frozenPill = document.getElementById('rbFrozenPill');
+    if (frozenPill) {
+        if (frozen) {
+            frozenPill.style.display = 'inline-block';
+            frozenPill.textContent = fs.frozen_by
+                ? `FROZEN by ${fs.frozen_by}${fs.frozen_at ? ' (' + fs.frozen_at + ')' : ''}`
+                : 'PLAN FROZEN';
+        } else {
+            frozenPill.style.display = 'none';
+        }
+    }
+    const freezeBtn = document.getElementById('rbFreezeBtn');
+    if (freezeBtn) {
+        freezeBtn.classList.toggle('is-frozen', frozen);
+        freezeBtn.innerHTML = frozen ? '&#128275; Unfreeze Plan' : '&#128274; Freeze Plan';
+    }
+    const palette = document.getElementById('rbDelayPalette');
+    if (palette) {
+        palette.classList.toggle('is-frozen', frozen);
+        palette.querySelectorAll('.rb-delay-chip').forEach(el => { el.draggable = !frozen; });
+        palette.querySelectorAll('input').forEach(el => { el.disabled = frozen; });
+    }
+}
+
+function rbRenderMorningStrip() {
+    const strip = document.getElementById('rbMorningStrip');
+    if (!strip) return;
+    const list = rbState.morning_running || [];
+    if (!list.length) {
+        strip.style.display = 'none';
+        strip.innerHTML = '';
+        return;
+    }
+    const frozen = Boolean(rbState.freeze_state && rbState.freeze_state.is_frozen);
+    const itemsHtml = list.map(m => {
+        const lastInfo = m.last_discharge_qty != null
+            ? ` (Last: -${Number(m.last_discharge_qty).toLocaleString()} ${rbEsc(m.uom)}${m.last_discharge_at ? ' @ ' + rbEsc(m.last_discharge_at) : ''})`
+            : '';
+        const routeBerth = [m.route, m.berth].filter(Boolean).join(' · ') || 'No LUEU route yet';
+        const statusTag = m.has_manual_plan
+            ? '<span class="rb-status-badge atport">IN PLAN</span>'
+            : (m.auto_placed
+                ? '<span class="rb-status-badge morning">AUTO ON ROUTE</span>'
+                : '<span class="rb-status-badge morning">AUTO RUNNING</span>');
+        return `
+            <div class="rb-morning-item" title="Started ${rbEsc(m.commenced_at || m.commenced_clock)}${rbEsc(lastInfo)}">
+                <span class="rb-kind ${String(m.kind || '').toLowerCase()}">${rbEsc(m.kind)}</span>
+                <b>${rbEsc(m.name)}</b>
+                ${statusTag}
+                <span>Started <b>${rbEsc(m.commenced_clock)}</b></span>
+                <span>${rbEsc(routeBerth)}</span>
+                <span class="rb-bal-tag">Bal: <b>${Number(m.qty).toLocaleString()}</b> ${rbEsc(m.uom)} (BL ${Number(m.bl_qty).toLocaleString()} &minus; Disch ${Number(m.discharged_qty).toLocaleString()})</span>
+            </div>
+        `;
+    }).join('');
+    strip.style.display = 'block';
+    strip.innerHTML = `
+        <div class="rb-morning-head">
+            <span class="rb-morning-title">&#9889; 6:00 AM &ndash; 10:00 AM Discharging Commenced (${list.length}) &mdash; Auto without Plan</span>
+            <span class="rb-morning-sub">${frozen ? 'Frozen snapshot locked (no live updates)' : 'Live Qty Balance from MV Barge Report (BL &minus; latest discharge) until plan is frozen'}</span>
+        </div>
+        <div class="rb-morning-list">${itemsHtml}</div>
+    `;
+}
+
+function rbRenderAll() {
+    rbRenderHeader();
+    rbRenderMorningStrip();
+    const combined = (rbState.arrived || []).concat(rbState.next_tide || []);
+    rbBuildSection('rbMainMatrix', 'rbMainCount', combined);
+}
+
+function rbDragStart(e) {
+    if (e.target && e.target.tagName === 'INPUT') {
+        e.preventDefault();
+        return;
+    }
+    const card = e.currentTarget;
+    const qtyInput = card.querySelector('.rb-qty-in');
+    const qtyVal = qtyInput && qtyInput.value !== '' ? Number(qtyInput.value) : null;
+    const allowedRaw = (card.dataset.allowedRoutes || '').split(',').filter(Boolean);
+    const allowedSet = new Set(allowedRaw);
+
+    rbDragItem = {
+        itemType: 'trip',
+        section: card.dataset.section,
+        kind: card.dataset.kind,
+        trip_id: Number(card.dataset.id),
+        from_route_id: card.dataset.fromRouteId === '' ? null : Number(card.dataset.fromRouteId),
+        qty: qtyVal,
+        allowed: allowedSet,
+    };
+    card.classList.add('dragging');
+    document.querySelectorAll(`.rb-row[data-section="${rbDragItem.section}"]`).forEach(row => {
+        const rid = row.dataset.routeId;
+        if (rid && allowedSet.has(rid)) {
+            row.classList.add('drag-valid');
+        } else if (rid) {
+            row.classList.add('drag-invalid');
+        }
+    });
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', `${rbDragItem.kind}:${rbDragItem.trip_id}`);
+}
+
+function rbDelayTemplateDragStart(e) {
+    if (e.target && e.target.tagName === 'INPUT') {
+        e.preventDefault();
+        return;
+    }
+    const chip = e.currentTarget;
+    const durInput = chip.querySelector('.rb-delay-chip-in');
+    const rawH = durInput && durInput.value !== '' ? Number(durInput.value) : 1;
+    const duration_h = (!Number.isNaN(rawH) && rawH > 0) ? rawH : 1;
+    const delay_type = chip.dataset.delayType;
+
+    rbDragItem = {
+        itemType: 'delay_template',
+        delay_type,
+        duration_h,
+    };
+    chip.classList.add('dragging');
+    document.querySelectorAll('.rb-row').forEach(row => row.classList.add('drag-valid'));
+    e.dataTransfer.effectAllowed = 'copy';
+    e.dataTransfer.setData('text/plain', `delay:${delay_type}`);
+}
+
+function rbDelayCardDragStart(e) {
+    if (e.target && e.target.tagName === 'INPUT') {
+        e.preventDefault();
+        return;
+    }
+    const card = e.currentTarget;
+    rbDragItem = {
+        itemType: 'delay_card',
+        delay_id: Number(card.dataset.delayId),
+        section: card.dataset.section,
+        from_route_id: Number(card.dataset.fromRouteId),
+        from_after_slot: card.dataset.afterSlot === '' ? null : Number(card.dataset.afterSlot),
+    };
+    card.classList.add('dragging');
+    document.querySelectorAll('.rb-row').forEach(row => row.classList.add('drag-valid'));
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', `delay_id:${rbDragItem.delay_id}`);
+}
+
+function rbResetDelayTemplate(delayType) {
+    const palette = document.getElementById('rbDelayPalette');
+    if (!palette) return;
+    const chip = palette.querySelector(`.rb-delay-chip[data-delay-type="${delayType}"]`);
+    if (!chip) return;
+    const fresh = chip.cloneNode(true);
+    const inp = fresh.querySelector('.rb-delay-chip-in');
+    if (inp) inp.value = '1';
+    fresh.classList.remove('dragging');
+    chip.replaceWith(fresh);
+}
+
+function rbClearDropBars() {
+    document.querySelectorAll('.rb-drop-bar').forEach(el => el.remove());
+}
+
+function rbComputeAfterSlot(row, clientX) {
+    const lane = row.querySelector('.rb-lane');
+    if (!lane) return { slot: null, barX: 6 };
+    const laneRect = lane.getBoundingClientRect();
+    const vesselCards = [...lane.querySelectorAll('.rb-card[data-kind]')];
+    let slot = 0;
+    for (const vc of vesselCards) {
+        const r = vc.getBoundingClientRect();
+        if (clientX > (r.left + r.width / 2)) slot++;
+    }
+    const storedSlot = slot >= vesselCards.length ? null : slot;
+    let barX = 6;
+    if (vesselCards.length === 0) {
+        barX = 6;
+    } else if (slot === 0) {
+        barX = Math.max(4, vesselCards[0].offsetLeft - 5);
+    } else if (slot < vesselCards.length) {
+        barX = Math.max(4, vesselCards[slot].offsetLeft - 5);
+    } else {
+        const last = vesselCards[vesselCards.length - 1];
+        barX = last.offsetLeft + last.offsetWidth + 4;
+    }
+    return { slot: storedSlot, barX };
+}
+
+function rbShowDropBar(row, clientX) {
+    rbClearDropBars();
+    const lane = row.querySelector('.rb-lane');
+    if (!lane) return;
+    const { barX } = rbComputeAfterSlot(row, clientX);
+    const bar = document.createElement('div');
+    bar.className = 'rb-drop-bar';
+    bar.style.left = `${barX}px`;
+    lane.appendChild(bar);
+}
+
+function rbDragEnd(e) {
+    e.currentTarget.classList.remove('dragging');
+    document.querySelectorAll('.drag-over, .drag-valid, .drag-invalid').forEach(el => {
+        el.classList.remove('drag-over', 'drag-valid', 'drag-invalid');
+    });
+    rbClearDropBars();
+    rbDragItem = null;
+}
+
+function rbDragOver(e) {
+    if (!rbDragItem) return;
+    const row = e.currentTarget;
+    const rid = row.dataset.routeId;
+    if (rbDragItem.itemType === 'delay_template') {
+        if (!rid) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+        row.classList.add('drag-over');
+        rbShowDropBar(row, e.clientX);
+        return;
+    }
+    if (rbDragItem.itemType === 'delay_card') {
+        if (!rid) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        row.classList.add('drag-over');
+        rbShowDropBar(row, e.clientX);
+        return;
+    }
+    if (row.dataset.section !== rbDragItem.section) return;
+    if (rid && !rbDragItem.allowed.has(rid)) {
+        e.dataTransfer.dropEffect = 'none';
+        return;
+    }
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    row.classList.add('drag-over');
+}
+
+function rbDragLeave(e) {
+    e.currentTarget.classList.remove('drag-over');
+    if (!e.currentTarget.contains(e.relatedTarget)) {
+        e.currentTarget.querySelectorAll('.rb-drop-bar').forEach(el => el.remove());
+    }
+}
+
+async function rbDrop(e) {
+    e.preventDefault();
+    const row = e.currentTarget;
+    row.classList.remove('drag-over');
+    rbClearDropBars();
+    if (!rbDragItem) return;
+
+    const ridStr = row.dataset.routeId;
+    const rowSection = row.dataset.section;
+
+    if (rbDragItem.itemType === 'delay_template') {
+        if (!ridStr) { rbDragItem = null; return; }
+        const { delay_type, duration_h } = rbDragItem;
+        const after_slot = rbComputeAfterSlot(row, e.clientX).slot;
+        rbDragItem = null;
+        rbResetDelayTemplate(delay_type);
+        await rbSave({ delay_action: 'add', section: rowSection, route_id: Number(ridStr), delay_type, duration_h, after_slot });
+        return;
+    }
+
+    if (rbDragItem.itemType === 'delay_card') {
+        if (!ridStr) { rbDragItem = null; return; }
+        const { delay_id, section, from_route_id, from_after_slot } = rbDragItem;
+        const newRouteId = Number(ridStr);
+        const after_slot = rbComputeAfterSlot(row, e.clientX).slot;
+        rbDragItem = null;
+        if (section === rowSection && from_route_id === newRouteId && from_after_slot === after_slot) return;
+        await rbSave({ delay_action: 'update', delay_id, section: rowSection, route_id: newRouteId, after_slot });
+        return;
+    }
+
+    if (rowSection !== rbDragItem.section) return;
+    if (ridStr && !rbDragItem.allowed.has(ridStr)) {
+        rbToast('Not allowed: 0 or blank TPH for this Berth / Cargo on this Route', true);
+        rbDragItem = null;
+        return;
+    }
+
+    const newRouteId = ridStr === '' ? null : Number(ridStr);
+    const { kind, trip_id, from_route_id, qty } = rbDragItem;
+    rbDragItem = null;
+    if (from_route_id === newRouteId) return;
+
+    const payload = { kind, trip_id, route_id: newRouteId, from_route_id };
+    if (newRouteId !== null && qty != null && !Number.isNaN(qty)) {
+        payload.qty = qty;
+    }
+    await rbSave(payload);
+}
+
+async function rbUpdateDelayHours(delay_id, val) {
+    const duration_h = val === '' ? 0 : Number(val);
+    if (Number.isNaN(duration_h)) return;
+    await rbSave({ delay_action: 'update', delay_id, duration_h });
+}
+
+async function rbUpdateDelayNote(delay_id, note) {
+    await rbSave({ delay_action: 'update', delay_id, note });
+}
+
+async function rbDeleteDelay(delay_id) {
+    await rbSave({ delay_action: 'delete', delay_id });
+}
+
+async function rbUpdateQty(kind, trip_id, route_id, val) {
+    const qty = val === '' ? 0 : Number(val);
+    if (Number.isNaN(qty)) return;
+    await rbSave({ kind, trip_id, route_id, from_route_id: route_id, qty });
+}
+
+async function rbUnassign(kind, trip_id, from_route_id) {
+    await rbSave({ kind, trip_id, route_id: null, from_route_id });
+}
+
+async function rbUpdateField(kind, trip_id, field, val) {
+    const parsed = val === '' ? null : Number(val);
+    await rbSave({ kind, trip_id, [field]: parsed });
+}
+
+async function rbUpdateAllocationBerth(kind, trip_id, route_id, val) {
+    const berth_id = val === '' ? null : Number(val);
+    await rbSave({ kind, trip_id, route_id, berth_id });
+}
+
+async function rbSave(payload, okMsg) {
+    if (!RB_SAVE_URL) return;
+    try {
+        const res = await fetch(RB_SAVE_URL, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+            },
+            body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Save failed');
+        if (data.board) {
+            rbState = data.board;
+            rbRenderAll();
+        }
+        rbToast(okMsg || 'Saved');
+    } catch (err) {
+        rbToast(err.message || 'Save failed', true);
+    }
+}
+
+async function rbToggleFreeze() {
+    const frozen = Boolean(rbState.freeze_state && rbState.freeze_state.is_frozen);
+    await rbSave({ freeze_action: frozen ? 'unfreeze' : 'freeze' });
+}
+
+async function rbRefreshPlanManual() {
+    if (RB_CAN_DRAG && RB_SAVE_URL) {
+        const frozen = Boolean(rbState.freeze_state && rbState.freeze_state.is_frozen);
+        if (frozen) {
+            rbToast('Plan is frozen — click Unfreeze Plan first.', true);
+            return;
+        }
+        await rbSave({ refresh_action: 'reset' }, 'Plan refreshed (ongoing kept)');
+        return;
+    }
+    const ok = await rbRefreshBoard(true);
+    if (ok) rbToast('Plan refreshed');
+    else rbToast('Refresh failed', true);
+}
+
+async function rbRefreshBoard(forceFresh) {
+    if (!RB_DATA_URL || (!forceFresh && rbDragItem)) return false;
+    if (!forceFresh && document.activeElement && (document.activeElement.classList.contains('rb-qty-in') || document.activeElement.classList.contains('rb-delay-in'))) return false;
+    try {
+        const url = forceFresh ? `${RB_DATA_URL}${RB_DATA_URL.includes('?') ? '&' : '?'}fresh=1` : RB_DATA_URL;
+        const res = await fetch(url);
+        if (!res.ok) return false;
+        rbState = await res.json();
+        rbRenderAll();
+        return true;
+    } catch (_) {
+        return false;
+    }
+}
+
+if (RB_DATA_URL) {
+    setInterval(rbRefreshBoard, 60000);
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) rbRefreshBoard();
+    });
+}
+
+let _rbResizeT;
+window.addEventListener('resize', () => {
+    clearTimeout(_rbResizeT);
+    _rbResizeT = setTimeout(() => { if (!rbDragItem) rbRenderAll(); }, 150);
+});
+
+rbRenderAll();
+</script>
+{% endmacro %}
