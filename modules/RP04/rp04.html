@@ -1,0 +1,146 @@
+{% extends "base.html" %}
+
+{% block title %}Jaigarh Sail Planner — RP04{% endblock %}
+
+{% block head %}
+<meta http-equiv="refresh" content="60">
+<style>
+    .page-header { display:flex; align-items:center; gap:12px; margin-bottom:6px; }
+    .page-header h2 { margin:0; font-size:18px; color:var(--text-primary); }
+    .module-badge { background:#4a90d9; color:#fff; padding:3px 10px; border-radius:4px;
+                    font-size:11px; font-weight:700; letter-spacing:.5px; }
+    .breadcrumb { font-size:11px; color:var(--text-secondary); margin-bottom:14px; }
+    .breadcrumb a { color:#4a90d9; text-decoration:none; }
+    .summary { display:flex; flex-wrap:wrap; gap:8px; align-items:center;
+               margin-bottom:12px; font-size:12px; color:var(--text-secondary); }
+    .pill { background:var(--bg-secondary); border:1px solid var(--border-color);
+            border-radius:20px; padding:4px 12px; }
+    .pill b { color:var(--text-primary); }
+    .pill.warn b, .pill.warn { color:#e53e3e; }
+    .btn-refresh { margin-left:auto; background:#4a90d9; color:#fff; border:none;
+                   border-radius:4px; padding:6px 14px; font-size:12px; text-decoration:none; }
+    .alert { background:#fff5f5; border:1px solid #feb2b2; color:#9b2c2c; padding:8px 12px;
+             border-radius:4px; margin-bottom:12px; font-size:12px; }
+    h3 { font-size:14px; color:var(--text-primary); margin:18px 0 6px; }
+    h3 small { font-weight:400; color:var(--text-secondary); font-size:11px; }
+    table.grid { width:100%; border-collapse:collapse; font-size:12px; background:var(--bg-secondary); }
+    .grid th, .grid td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--border-color);
+                         color:var(--text-primary); white-space:nowrap; }
+    .grid th { font-size:11px; color:var(--text-secondary); font-weight:600; background:var(--bg-primary); }
+    .grid td.num, .grid th.num { text-align:right; }
+    .grid tr.muted td { opacity:.7; }
+    .sail { font-weight:700; }
+    .tag { display:inline-block; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:600; }
+    .tag.ok { background:#c6f6d5; color:#22543d; }
+    .tag.go { background:#bee3f8; color:#2a4365; }
+    .tag.tight { background:#fefcbf; color:#744210; }
+    .tag.miss, .tag.none { background:#fed7d7; color:#822727; }
+    .sub { color:var(--text-secondary); font-size:11px; }
+    .empty { color:var(--text-secondary); font-size:12px; padding:8px 0; }
+    details summary { cursor:pointer; font-size:14px; font-weight:600; color:var(--text-primary); margin:18px 0 6px; }
+</style>
+{% endblock %}
+
+{% block content %}
+{% macro t(x) %}{{ x.strftime('%d-%m %H:%M') if x else '—' }}{% endmacro %}
+
+{% macro plan_cells(v) %}
+    {% set p = v.plan %}
+    <td title="{{ v.basis }}">{{ t(v.ready) }}{% if v.overdue %} <span class="sub">(overdue)</span>{% endif %}</td>
+    {% if p %}
+    <td class="sail">{{ t(p.sail_from) }} – {{ t(p.sail_by) }}</td>
+    <td>HW {{ t(p.tide.hw) }} <span class="sub">{{ '%.1f'|format(p.tide.hw_m) }} m, ≥{{ board.tide_min_m }} m {{ p.tide.start.strftime('%H:%M') }}–{{ p.tide.end.strftime('%H:%M') }}</span></td>
+    <td>
+        {% if p.missed %}<span class="tag miss" title="Ready {{ '%.1f'|format(p.missed.by_h) }} h too late for this tide: faster loading would catch it">Misses HW {{ t(p.missed.tide.hw) }} by {{ '%.1f'|format(p.missed.by_h) }} h</span>
+        {% elif p.now %}<span class="tag go">Sail now</span>
+        {% elif p.tight %}<span class="tag tight">Tight</span>
+        {% else %}<span class="tag ok">On track</span>{% endif %}
+    </td>
+    {% else %}
+    <td>—</td><td>—</td>
+    <td><span class="tag none">{{ 'No history' if not v.ready else 'No tide in ' ~ board.horizon_h ~ ' h' }}</span></td>
+    {% endif %}
+{% endmacro %}
+
+<div class="page-header">
+    <span class="module-badge">RP04</span>
+    <h2>Jaigarh Sail Planner</h2>
+</div>
+<div class="breadcrumb"><a href="/">Home</a> / Reports / Jaigarh Sail Planner</div>
+
+{% set p50, p90, pn = board.passage %}
+{% set cyc, cyc_n = board.cycle %}
+<div class="summary">
+    <span class="pill"><b>{{ board.at|length }}</b> at Jaigarh</span>
+    <span class="pill"><b>{{ board.expected|length }}</b> expected</span>
+    {% if board.missing %}<span class="pill warn"><b>{{ board.missing }}</b> just miss a tide</span>{% endif %}
+    <span class="pill" title="Jaigarh cast-off to Gull Island arrival, MBC01 history">passage <b>{{ '%.1f'|format(p50) }} h</b>, slow {{ '%.1f'|format(p90) }} h
+        <span class="sub">({{ pn ~ ' trips' if pn else 'default' }})</span></span>
+    {% if cyc %}<span class="pill" title="Median gap between two departures from one berth when the second MBC was already waiting">berth cycle <b>{{ '%.1f'|format(cyc) }} h</b></span>{% endif %}
+    <span class="pill {{ 'warn' if board.stale }}">Jaigarh update:
+        <b>{{ 'never' if board.silent_min is none else ('%d min ago'|format(board.silent_min)) }}</b></span>
+    <span class="pill">as of {{ board.now.strftime('%d-%m-%Y %H:%M') }} IST</span>
+    <a class="btn-refresh" href="{{ url_for('RP04.index') }}">Refresh</a>
+</div>
+
+{% if board.stale %}<div class="alert">No data from the Jaigarh watcher in the last few minutes: check the PortmanJaigarhWatch service on the Jaigarh server. Times below are from the last update.</div>{% endif %}
+{% if board.tide_error %}<div class="alert">{{ board.tide_error }} — sail times need TM01 tide data.</div>
+{% elif board.tide_end and board.tide_end < board.now %}<div class="alert">Tide master ends {{ board.tide_end.strftime('%d-%m-%Y') }}: tides after that are extrapolated. Load the next tide table in TM01.</div>{% endif %}
+
+<h3>At Jaigarh <small>arrived, not sailed. Sail between: early enough not to anchor long at Gull Island, late enough that a slow trip still arrives with ≥{{ board.tide_min_m }} m.</small></h3>
+{% if board.at %}
+<table class="grid">
+    <tr><th>MBC</th><th>Voyage</th><th>Berth</th><th>Cargo</th><th class="num">Planned t</th><th>Arrived</th>
+        <th class="num">Usual draft</th><th>Ready (est.)</th><th>Sail between</th><th>Gull Island tide</th><th>Status</th></tr>
+    {% for v in board.at %}
+    <tr>
+        <td>{{ v.vessel }}</td><td class="sub">{{ v.doc }}</td><td>{{ v.berth }}</td><td>{{ v.cargo }}</td>
+        <td class="num">{{ '{:,.0f}'.format(v.qty) if v.qty else '—' }}</td><td>{{ t(v.ata) }}</td>
+        <td class="num" title="Median departure draft of this MBC's sailed voyages">{{ '%.2f m'|format(v.usual_draft) if v.usual_draft else '—' }}</td>
+        {{ plan_cells(v) }}
+    </tr>
+    {% endfor %}
+</table>
+{% else %}<div class="empty">No MBC at Jaigarh right now.</div>{% endif %}
+
+<h3>Expected <small>registered at Jaigarh, not yet arrived (from ETA)</small></h3>
+{% if board.expected %}
+<table class="grid">
+    <tr><th>MBC</th><th>Voyage</th><th>Berth</th><th>Cargo</th><th class="num">Planned t</th><th>ETA</th>
+        <th class="num">Usual draft</th><th>Ready (est.)</th><th>Sail between</th><th>Gull Island tide</th><th>Status</th></tr>
+    {% for v in board.expected %}
+    <tr class="muted">
+        <td>{{ v.vessel }}</td><td class="sub">{{ v.doc }}</td><td>{{ v.berth }}</td><td>{{ v.cargo }}</td>
+        <td class="num">{{ '{:,.0f}'.format(v.qty) if v.qty else '—' }}</td><td>{{ t(v.eta) }}</td>
+        <td class="num">{{ '%.2f m'|format(v.usual_draft) if v.usual_draft else '—' }}</td>
+        {{ plan_cells(v) }}
+    </tr>
+    {% endfor %}
+</table>
+{% else %}<div class="empty">No registered MBC on the way to Jaigarh.</div>{% endif %}
+
+<h3>Gull Island tides ≥{{ board.tide_min_m }} m <small>next {{ board.tides|length }}</small></h3>
+{% if board.tides %}
+<table class="grid">
+    <tr><th>High water</th><th class="num">Height</th><th>≥{{ board.tide_min_m }} m from</th><th>to</th>
+        <th>Sail from Jaigarh between</th></tr>
+    {% for w in board.tides %}
+    <tr><td>{{ t(w.hw) }}</td><td class="num">{{ '%.2f m'|format(w.hw_m) }}</td><td>{{ t(w.start) }}</td><td>{{ t(w.end) }}</td>
+        <td>{{ t(w.sail_from) }} – {{ t(w.sail_by) }}</td></tr>
+    {% endfor %}
+</table>
+{% else %}<div class="empty">No tide window found.</div>{% endif %}
+
+<details>
+    <summary>Stay at Jaigarh, arrival to departure, by MBC and cargo <small class="sub">{{ board.sailed_n }} sailed voyages, last 180 days</small></summary>
+    <table class="grid">
+        <tr><th>MBC</th><th>Cargo</th><th class="num">Trips</th><th class="num">Average h</th><th class="num">Median h</th>
+            <th class="num">Min h</th><th class="num">Max h</th></tr>
+        {% for a in board.averages %}
+        <tr><td>{{ a.vessel }}</td><td>{{ a.grade }}</td><td class="num">{{ a.n }}</td><td class="num">{{ '%.1f'|format(a.avg) }}</td>
+            <td class="num">{{ '%.1f'|format(a.median) }}</td><td class="num">{{ '%.1f'|format(a.min) }}</td><td class="num">{{ '%.1f'|format(a.max) }}</td></tr>
+        {% else %}<tr><td colspan="7" class="empty">No sailed voyages received yet: the watcher sends 180 days of history when it starts.</td></tr>
+        {% endfor %}
+    </table>
+</details>
+{% endblock %}

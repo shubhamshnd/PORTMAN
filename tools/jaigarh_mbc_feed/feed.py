@@ -51,13 +51,15 @@ FROM LD
 LEFT JOIN {s}.POS_MAR_T_VOYG_REGSTON_VSL v WITH (NOLOCK) ON v.DOC_NO = LD.VCN_NUM
 LEFT JOIN {s}.POS_TCM_T_VSL_TALLY t WITH (NOLOCK) ON t.VCN_NUM = LD.VCN_NUM
 -- BOCG no. is the tally operation's INVCE_NUM (the BOCG_NUM columns are never filled; checked on
--- INJGD1/26-27/1880). ponytail: one per voyage, put on every cargo line; match per cargo if a
--- two-cargo voyage ever carries two BOCGs (they then arrive comma-joined).
+-- INJGD1/26-27/1880 = "3434/26-27"). TALLY_OPR.VCN_NUM is blank: link on VSL_TALLY_UID. The tally is
+-- entered a few hours after the MBC sails, so the BOCG reaches PORTMAN on a later run.
+-- ponytail: one per voyage, put on every cargo line; match per cargo if a two-cargo voyage
+-- ever carries two BOCGs (they then arrive comma-joined).
 OUTER APPLY (
     SELECT STRING_AGG(x.n, ', ') AS BOCG_NUM
     FROM (SELECT DISTINCT LTRIM(RTRIM(CAST(o.INVCE_NUM AS varchar(60)))) AS n
           FROM {s}.POS_TCM_T_VSL_TALLY_OPR o WITH (NOLOCK)
-          WHERE o.VCN_NUM = LD.VCN_NUM AND ISNULL(CAST(o.INVCE_NUM AS varchar(60)), '') <> '') x
+          WHERE o.VSL_TALLY_UID = t.VSL_TALLY_UID AND ISNULL(CAST(o.INVCE_NUM AS varchar(60)), '') <> '') x
 ) b
 ORDER BY LD.LastLoad DESC
 """
@@ -133,9 +135,9 @@ def fetch_rows(env):
         return [{c: jsonable(v) for c, v in zip(cols, r)} for r in cur.fetchall()]
 
 
-def push(env, rows):
+def push(env, rows, path="/api/mbc/jaigarh-feed"):
     req = urllib.request.Request(
-        env["PORTMAN_URL"].rstrip("/") + "/api/mbc/jaigarh-feed",
+        env["PORTMAN_URL"].rstrip("/") + path,
         data=json.dumps(rows).encode(), method="POST",
         headers={"Content-Type": "application/json", "Authorization": "Bearer " + env["PORTMAN_API_KEY"]})
     try:

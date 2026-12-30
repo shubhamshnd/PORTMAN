@@ -140,6 +140,7 @@ from modules.COM01 import bp as com01_bp, MODULE_INFO as com01_info
 from modules.RP01 import bp as rp01_bp, MODULE_INFO as rp01_info
 from modules.RP02 import bp as rp02_bp, MODULE_INFO as rp02_info
 from modules.RP03 import bp as rp03_bp, MODULE_INFO as rp03_info
+from modules.RP04 import bp as rp04_bp, MODULE_INFO as rp04_info
 
 # Import audit logs module
 from modules.AUD01 import bp as aud01_bp, MODULE_INFO as aud01_info
@@ -212,6 +213,7 @@ register_module(com01_info['code'], com01_info['name'], com01_bp)
 register_module(rp01_info['code'], rp01_info['name'], rp01_bp)
 register_module(rp02_info['code'], rp02_info['name'], rp02_bp)
 register_module(rp03_info['code'], rp03_info['name'], rp03_bp)
+register_module(rp04_info['code'], rp04_info['name'], rp04_bp)
 
 # Register audit logs module
 register_module(aud01_info['code'], aud01_info['name'], aud01_bp)
