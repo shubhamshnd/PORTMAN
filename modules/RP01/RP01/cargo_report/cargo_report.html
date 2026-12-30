@@ -652,6 +652,10 @@
                         Invoice No.
                     </th>
 
+                    <th style="padding:12px;border:1px solid #cfd4dc;">
+                        Invoice Date
+                    </th>
+
                     <!-- NEW -->
                     <th style="padding:12px;border:1px solid #cfd4dc;">
                         Status
@@ -780,6 +784,7 @@ $(document).ready(function () {
 
                 // NEW
                 item.invoice_number || 'NA',
+                item.invoice_date || '-',
 
                 // NEW: rendered as a small status pill
                 `<span class="status-pill">${item.status || '-'}</span>`
@@ -804,10 +809,9 @@ $(document).ready(function () {
 
             const cells = $(this).find('td');
 
-            // Was 13 columns, now 15 after adding Invoice No. and Status.
-            // Indices below (1, 2, 7) are unaffected since the new
-            // columns were appended at the end.
-            if (cells.length < 15) return;
+            // Was 15 columns, now 16 after adding Invoice Date after Invoice No.
+            // Indices below (1, 2, 7) are unaffected.
+            if (cells.length < 16) return;
 
             const vesselName = cells.eq(1).text().trim();
             const vesselType = cells.eq(2).text().trim();
