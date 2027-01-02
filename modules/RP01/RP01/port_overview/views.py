@@ -1,10 +1,11 @@
+import logging
 import json
 import calendar
 import re
 from datetime import date, datetime, timedelta
 from functools import wraps
 
-from flask import render_template, session, redirect, url_for, jsonify
+from flask import render_template, session, redirect, url_for, jsonify, request
 
 from .. import bp
 from database import get_db, get_cursor
@@ -12,7 +13,28 @@ from ..daily_ops.model import fy_label
 from ..shift_report.views import _fetch_delays, _fetch_shift_pivot
 from ..Barge_Position_Report.views import _fetch_tide_data, _fetch_all_barges
 from weather_service import get_weather
-from flask import render_template, session, redirect, url_for, jsonify, request
+
+log = logging.getLogger(__name__)
+
+_SAFE_LUEU_DATE = (
+    "CASE WHEN BTRIM(l.entry_date) ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' "
+    "THEN LEFT(BTRIM(l.entry_date), 10)::date END"
+)
+
+
+def _safe_num(val, default=0.0):
+    """Parse numeric or comma-formatted text safely without raising ValueError."""
+    if val is None or isinstance(val, bool):
+        return default
+    if isinstance(val, (int, float)):
+        return float(val)
+    s = str(val).strip().replace(',', '')
+    if not s:
+        return default
+    try:
+        return float(s)
+    except ValueError:
+        return default
 
 IMAGE_SIZE = (941, 1672)  # static/img/Clean_berths.png natural pixel size
 
@@ -152,18 +174,21 @@ def _fetch_berth_occupancy():
         if not commenced and lv:
             commenced = (lv.get('unloading_commenced') or lv.get('commence_discharge_berth') or '').strip()
         position = (item.get('position') or 'A/S').upper()
-        balance = float((lv.get('balance_qty') if lv else None) or item.get('balance') or 0)
+        lv_bal = lv.get('balance_qty') if lv else None
+        lv_tot = lv.get('total_qty') if lv else None
+        balance = _safe_num(lv_bal if lv_bal is not None else (item.get('balance') if item.get('balance') is not None else 0))
+        total_qty = _safe_num(lv_tot if lv_tot is not None else (item.get('total') if item.get('total') is not None else item.get('qty')))
         occupancy.setdefault(berth, []).append({
             'name':        name,
             'type':        (item.get('type') or 'BARGE').upper(),
             'cargo':       (lv.get('cargo') if lv else None) or item.get('cargo') or '',
             'position':    position,
             'tier':        _TIER.get(position, 0),
-            'total_qty':   float((lv.get('total_qty') if lv else None) or item.get('total') or item.get('qty') or 0),
+            'total_qty':   total_qty,
             'balance_qty': balance,
             'status':      ('Discharge Completed' if balance <= 0 else 'Under Discharge') if commenced else 'Waiting',
             'commenced':   commenced,
-            'last_completed': last_completed.get(name.upper(), ''),   # <-- NEW
+            'last_completed': last_completed.get(name.upper(), ''),
         })
     return occupancy
 
@@ -320,7 +345,7 @@ def _cargo_by_type(start_date_s, end_date_s):
     """Live cargo-type breakdown from LUEU for a date range (inclusive)."""
     conn = get_db()
     cur = get_cursor(conn)
-    cur.execute("""
+    cur.execute(f"""
         SELECT COALESCE(vc.cargo_type, 'OTHERS') AS cargo_type,
                COALESCE(SUM(l.quantity), 0) AS qty
         FROM lueu_lines l
@@ -328,8 +353,7 @@ def _cargo_by_type(start_date_s, end_date_s):
             ON UPPER(TRIM(vc.cargo_name)) = UPPER(TRIM(l.cargo_name))
         WHERE l.is_deleted IS NOT TRUE
           AND l.cargo_name IS NOT NULL
-          AND NULLIF(BTRIM(l.entry_date), '') IS NOT NULL
-          AND TO_DATE(BTRIM(l.entry_date), 'YYYY-MM-DD') BETWEEN %s AND %s
+          AND ({_SAFE_LUEU_DATE}) BETWEEN %s::date AND %s::date
         GROUP BY COALESCE(vc.cargo_type, 'OTHERS')
         HAVING COALESCE(SUM(l.quantity), 0) > 0
         ORDER BY qty DESC
@@ -434,7 +458,7 @@ def _current_fy_by_type(today_s):
     """, {"fy_start": fy_start, "historic_cutoff": historic_cutoff})
     historic_totals = {r['cargo_type']: float(r['historic_total'] or 0) for r in cur.fetchall()}
 
-    cur.execute("""
+    cur.execute(f"""
         SELECT COALESCE(vc.cargo_type, 'Others') AS cargo_type,
                SUM(COALESCE(l.quantity, 0)) AS live_total
         FROM lueu_lines l
@@ -442,7 +466,7 @@ def _current_fy_by_type(today_s):
             ON LOWER(TRIM(vc.cargo_name)) = LOWER(TRIM(l.cargo_name))
         WHERE l.is_deleted IS NOT TRUE
           AND l.quantity IS NOT NULL
-          AND l.entry_date::date BETWEEN %(live_start)s::date AND %(today)s::date
+          AND ({_SAFE_LUEU_DATE}) BETWEEN %(live_start)s::date AND %(today)s::date
         GROUP BY vc.cargo_type
     """, {"live_start": live_start, "today": today_s})
     live_totals = {r['cargo_type']: float(r['live_total'] or 0) for r in cur.fetchall()}
@@ -551,7 +575,7 @@ def _weather_card(now):
     days = (w.get('forecast') or {}).get('forecastday') or []
     day0 = days[0] if days else {}
     now_s = now.strftime('%Y-%m-%d %H:%M')
-    hours = [h for d in days for h in (d.get('hour') or []) if h.get('time', '') >= now_s][:6]
+    hours = [h for d in days for h in (d.get('hour') or []) if (h.get('time') or '') >= now_s][:6]
     return {
         'temp':     cur.get('temp_c'),
         'feels':    cur.get('feelslike_c'),
@@ -567,7 +591,7 @@ def _weather_card(now):
         'sunrise':  (day0.get('astro') or {}).get('sunrise'),
         'sunset':   (day0.get('astro') or {}).get('sunset'),
         'updated':  cur.get('last_updated'),
-        'hours':    [{'t': h['time'][11:16], 'temp': h.get('temp_c'),
+        'hours':    [{'t': (h.get('time') or '')[11:16], 'temp': h.get('temp_c'),
                       'icon': (h.get('condition') or {}).get('icon'),
                       'rain': h.get('chance_of_rain')} for h in hours],
         'days':     [{'d': d.get('date'),
@@ -645,9 +669,14 @@ def port_overview_data():
         if 'by_shift' in c:
             c['by_shift'] = {k: round(v, 2) for k, v in c['by_shift'].items() if v > 0}
 
-    # MBC Status — same live data used everywhere else in RP01, fetched
-    # fresh on every dashboard refresh so it never drifts from mbc_master.
-    mbc_status_rows = _fetch_mbc_status(today_s)
+    def _safe_section(label, fn, default):
+        try:
+            return fn()
+        except Exception:
+            log.exception('Port Overview section failed: %s', label)
+            return default
+
+    mbc_status_rows = _safe_section('mbc_status', lambda: _fetch_mbc_status(today_s), [])
     mbc_status = [
         {
             'mbc_name':    r['mbc_name'],
@@ -658,17 +687,17 @@ def port_overview_data():
     ]
 
     return jsonify({
-        'layout':      layout,
-        'tide':        _fetch_tide_data(now, now),
-        'notes':       _todays_notes(),
-        'shift_incharge':  _current_shift_incharge(),
-        'cargo_cards': cards,
-        'upcoming':         _upcoming_arrivals(),
-        'delays':           _top_delays_today(),
-        'yesterday_delays': _top_delays_yesterday(),
+        'layout':           layout,
+        'tide':             _safe_section('tide', lambda: _fetch_tide_data(now, now), []),
+        'notes':            _safe_section('notes', _todays_notes, []),
+        'shift_incharge':   _safe_section('shift_incharge', _current_shift_incharge, ''),
+        'cargo_cards':      cards,
+        'upcoming':         _safe_section('upcoming', _upcoming_arrivals, []),
+        'delays':           _safe_section('delays', _top_delays_today, []),
+        'yesterday_delays': _safe_section('yesterday_delays', _top_delays_yesterday, []),
         'mbc_status':       mbc_status,
-        'weather':     _weather_card(now),
-        'as_of':       now.strftime('%Y-%m-%d %H:%M:%S'),
+        'weather':          _safe_section('weather', lambda: _weather_card(now), None),
+        'as_of':            now.strftime('%Y-%m-%d %H:%M:%S'),
     })
 
 @bp.route('/api/module/RP01/port-overview/forecast')
