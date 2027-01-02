@@ -338,10 +338,10 @@ def _fetch_tide_data(from_datetime, to_datetime):
             tide_meters
         FROM tide_master
         WHERE
-            tide_datetime IS NOT NULL
-            AND TRIM(tide_datetime) <> ''
-            AND NULLIF(TRIM(tide_datetime), '')::timestamp >= %s
-        ORDER BY NULLIF(TRIM(tide_datetime), '')::timestamp
+            CASE WHEN TRIM(COALESCE(tide_datetime, '')) ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'
+                 THEN TRIM(tide_datetime)::timestamp END >= %s
+        ORDER BY (CASE WHEN TRIM(COALESCE(tide_datetime, '')) ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'
+                       THEN TRIM(tide_datetime)::timestamp END)
         LIMIT 6
     """, (from_datetime,))
 
